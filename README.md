@@ -8,6 +8,8 @@ Agent skills I use every day, cleaned up so anyone can use them. They work in Cl
 | Skill | Say | What it does |
 |---|---|---|
 | [`adaptive-build`](skills/adaptive-build/SKILL.md) | "/adaptive-build &lt;task&gt;" or "/adaptive-build review &lt;PR&gt;" (plugin: `/wstack:adaptive-build`) | Picks the right amount of rigor for each change, then runs **one tool per job** from tstack, pstack and ponytail. Adds a USD 0 layout check and a blind visual critic, so UI bugs get caught before you look. |
+| [`ai-researcher-experiment`](skills/ai-researcher-experiment/SKILL.md) | "/ai-researcher-experiment &lt;hypothesis&gt;" (plugin: `/wstack:ai-researcher-experiment`) | Runs backup-first, anti-overfit sandboxed A/B experiments (skills, prompts, code, models, or UX) with frozen scoring, clean/OOD regression guards, and visual comparison reports before any live promotion. |
+| [`multi-provider-research`](skills/multi-provider-research/SKILL.md) | "/multi-provider-research &lt;topic&gt;" (plugin: `/wstack:multi-provider-research`) | Orchestrates cross-provider deep research across GPT-6.2-Sol (primary-source & pricing auditor), Claude Opus 5.5 (strategic & reality-gap analyst), and Gemini 4 Neon / Hydrogen (Reddit & gap-fill verifier) in T3 Code. |
 
 ## `adaptive-build`: one conductor for tstack, pstack and ponytail
 
@@ -62,6 +64,23 @@ We ran a paired 2x2 extension testing **same-family self-review bias vs author-s
 | Arm D (Swap) | Gemini 4 Neon | Opus + Sol | 25/27 (92.6%) | $2.09* | $4.52* | 0 |
 
 Result: **GPT-6.2-Sol (High) + Gemini 4 Neon (High)** won 2-for-2 regardless of implementor (~96% recall at USD 1.06-1.14 council cost, zero regressions). Swapping in Claude Opus 5.5 cost roughly 2x more and, when replacing Sol (Arm F), dropped recall by 23.1 points and introduced a form contract regression. Tier 2 now explicitly locks in `Sol + Neon` and reserves Opus for Tier 3 and disputed blockers.
+
+## `ai-researcher-experiment`: prove improvements before touching live
+
+For skill changes, prompt edits, model routing swaps, or refactors where guessing is risky, `ai-researcher-experiment` enforces a strict 5-stage lab loop:
+
+1. **Snapshot & pre-register:** Back up live targets with SHA-256 hashes and lock numeric Adopt / Iterate / Do Not Pursue cutoffs upfront.
+2. **First-principles candidate:** Build a general, non-overfit candidate in an isolated sandbox or worktree without mutating live files.
+3. **Clean-room dual-track A/B:** Score Baseline vs Candidate blindly on both target cases and clean/unseen regression guard cases (`results.tsv`).
+4. **Decision-first visual report:** Render side-by-side metrics, concrete before/after proof, and a chart inline (`html_preview` + `html_render` in T3 Code, or standalone HTML/PNG in CLI runtimes).
+5. **Approval-gated promotion:** Promote live only after explicit approval, emitting a rollback path and verifying the live result.
+
+## `multi-provider-research`: optimal cross-provider deep research
+
+Instead of burning one model or spawning noisy search swarms, `multi-provider-research` routes each research angle to the provider with the strongest measured capability in T3 Code:
+
+- **Tier A (default for most research & benchmark decks):** Parallel **GPT-6.2-Sol (High)** (quantitative pricing, leaderboards, primary URLs) + **Claude Opus 5.5 (High)** (strategic framing, real-world adoption traps, primary-page `WebFetch`, excluding `reddit.com`), followed by a fast 3-to-5-minute **Gemini 4 Neon (High)** gap-fill and Reddit practitioner check.
+- **Tier B (15+ vendors / 8+ categories only):** Adds bounded **Gemini 4 Hydrogen** (`$deep-research`) with SEO-aggregator bans, track caps, and canonical URL resolution.
 
 ## Credits: the stacks it harmonizes, and how
 
