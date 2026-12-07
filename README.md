@@ -24,11 +24,12 @@ Good skill packs exist. The hard part is knowing **which one to run, and when to
    | 2 TARGETED (~USD 2.5-6) | shared code, API/DB/auth, bug fix, async, 5-14 files | `/pstack:how` for real callers -> 5-bullet design lock -> `ponytail` (builds with your current model) | `ponytail-review` trim -> **2-model fast council locked to GPT-6.2-Sol High + Gemini 4 Neon High regardless of implementor** (max 2 rounds, cross-checking Layer 1/2) -> `/pstack:blast-radius` when risky |
    | 3 FULL (~USD 12-25) | 15+ files, state machines, security/money/migration, or 2 failed fixes | + `/pstack:architect`, `/pstack:statechart` | + full 3-model `/council` (Sol + Neon + Claude Opus 5.5 High, cap 3 rounds) or `/pstack:interrogate` |
 
-   It escalates by itself when a Tier 1 change touches shared code or a contract. After two failed fixes in the same place it stops patching and tests the hidden assumption.
-3. **It looks at the screen.** Static review reads code, not pixels. When UI files change it runs:
+   It escalates by itself when a Tier 1 change touches shared code or a contract. After two failed fixes in the same place it stops patching and tests the hidden assumption. Round 1 is the default full council (fix P0/P1, verify clean fixes directly, park P2/P3 polish); slow full end-to-end suites run once at stack top (max stack depth 2, max 2 retries on flakes), and any single check > 90s is flagged in the final report.
+3. **It looks at the screen (and handles real-time 3D/game repos cleanly).** Static review reads code, not pixels. When UI files change it runs:
    - **Layer 1, USD 0:** `scripts/browser_audit.mjs` + `scripts/ui_geometry_audit.js` in headless Playwright at desktop and mobile widths. They fail on clipped text, dead gaps, horizontal overflow, controls off screen, overlapping buttons, console errors, failed requests, broken images, unlabeled controls, and raw IDs, ISO dates or `ENUM_KEYS` in the UI.
    - **Layer 2, about USD 0.04-0.20:** a fresh vision model sees only screenshots and the Layer 1 JSON, no code. It checks Nielsen's 10 heuristics and splits findings into **Bucket A** (fix now: no delete confirm, double submit, swallowed errors, dead-end empty states) and **Bucket B** (ranked ideas you approve one by one, so no scope creep).
    - **Layer 3 (Tier 3):** a short exploratory pass: fast tab switching, double clicks, long strings, reload, `Escape`.
+   - **Real-Time / Game Reference (`references/realtime-and-game-verification.md`):** Auto-loaded when `adaptive_triage.py` detects Three.js, WebGL, WebGPU, Phaser, Babylon, Pixi, Godot, Unity, Bevy, or Pygame. Separates no-render simulation checks (`?norender` / `stepSim`) from one-time pre-merge GPU/perf smoke, skips DOM geometry audits on pure `<canvas>` changes, and designs multiplayer races upfront.
 
 ### Research result
 

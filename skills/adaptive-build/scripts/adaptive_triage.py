@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Project-agnostic deterministic Change Impact Analysis (CIA) and 3-Tier triage router.
 
-Zero-token classifier for ANY git repository (FE, BE, Full-Stack, CLI, scripts).
+Zero-token classifier for ANY git repository (FE, BE, Full-Stack, CLI, Game / Real-Time Simulation, scripts).
 Computes risk from real diff size, module/directory spread, git-grep caller fan-out,
 boundary/contract patterns (API, DB, migrations, auth, config), async/concurrency
-primitives, UI files, and pre-coding prompt signals.
+primitives, UI files, real-time/game signals, and pre-coding prompt signals.
 """
 
 from __future__ import annotations
@@ -18,11 +18,48 @@ import sys
 from pathlib import Path
 from typing import Dict, List, Set, Tuple
 
+try:
+    import tomllib  # Python 3.11+
+except ImportError:  # pragma: no cover
+    tomllib = None  # type: ignore[assignment]
+
 UI_EXTS = {".tsx", ".jsx", ".vue", ".svelte", ".html", ".css", ".scss", ".less"}
 CODE_EXTS = {
     ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".py", ".go", ".rs",
     ".java", ".kt", ".rb", ".php", ".cs", ".swift", ".c", ".cpp", ".h", ".sql",
 }
+GAME_ASSET_EXTS = {".glsl", ".wgsl", ".vert", ".frag", ".glb", ".gltf", ".gd", ".tscn", ".tres", ".unity", ".prefab"}
+GAME_JS_EXTS = {".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".mts", ".html", ".vue", ".svelte"} | GAME_ASSET_EXTS
+GAME_NPM_PACKAGES = {
+    "three", "@react-three/fiber", "babylonjs", "@babylonjs/core",
+    "phaser", "pixi.js", "pixijs", "playcanvas", "excalibur",
+    "kaplay", "kaboom", "matter-js", "cannon-es",
+    "@dimforge/rapier2d", "@dimforge/rapier3d",
+}
+GAME_PY_PACKAGES = {"pygame", "pygame-ce", "arcade", "panda3d"}
+GAME_RUST_PACKAGES = {"bevy", "macroquad", "ggez", "fyrox"}
+ALL_REPO_MANIFESTS = (
+    "package.json", "Cargo.toml", "pyproject.toml", "requirements.txt",
+    "go.mod", "pom.xml", "build.gradle", "build.gradle.kts",
+    "Gemfile", "composer.json", "project.godot",
+)
+GAME_IMPORT_RE = re.compile(
+    r"""(?:from\s+['"](?:(?:three|babylonjs|phaser|pixi\.js|pixijs|playcanvas|excalibur|kaplay|kaboom|cannon-es|matter-js)(?:/[^'"]*)?|(?:@react-three|@babylonjs)/[^'"]+|@dimforge/rapier(?:2d|3d)(?:/[^'"]*)?)['"]"""
+    r"""|require\(\s*['"](?:(?:three|babylonjs|phaser|pixi\.js|pixijs|playcanvas|excalibur|kaplay|kaboom|cannon-es|matter-js)(?:/[^'"]*)?|(?:@react-three|@babylonjs)/[^'"]+|@dimforge/rapier(?:2d|3d)(?:/[^'"]*)?)['"]\s*\)"""
+    r"""|^\s*(?:import|from)\s+(?:pygame|arcade|panda3d)\b"""
+    r"""|\buse\s+(?:bevy|macroquad|ggez|fyrox)::"""
+    r"""|^\s*using\s+(?:UnityEngine|Godot)\b)""",
+    re.M,
+)
+WEBGL_API_RE = re.compile(
+    r"""\b(?:new\s+THREE\.WebGLRenderer|getContext\(\s*['"]webgl2?['"]|navigator\.gpu\.requestAdapter|new\s+Phaser\.Game|new\s+PIXI\.Application|new\s+BABYLON\.Engine)\b"""
+)
+GAME_SUMMARY_RE = re.compile(
+    r"\b(three\.?js|webgl|webgpu|game loop|ragdoll|shader|3d scene|hitbox|"
+    r"physics tick|fps benchmark|frame[- ]?time|multiplayer duel|phaser|babylon|pixi|godot|"
+    r"unity(?:3d|\s+(?:engine|scene|prefab|script|editor|game))|bevy|pygame)\b",
+    re.I,
+)
 SHARED_DIR_MARKERS = (
     "/shared/", "/common/", "/lib/", "/core/", "/utils/", "/helpers/",
     "/hooks/", "/stores/", "/components/ui/", "/api/", "/client/", "/pkg/",
@@ -344,28 +381,272 @@ def scan_caller_fanout(repo: Path, candidate_files: List[str], subdir_prefix: st
     return fanout
 
 
+def is_doc_only_file(path: str) -> bool:
+    low = path.lower().replace("\\", "/")
+    name = Path(low).name
+    if name == "requirements.txt":
+        return False
+    return low.startswith("docs/") or low.endswith((".md", ".txt", ".lock", ".png", ".jpg", ".svg"))
+
+
+def _has_project_manifest(directory: Path) -> bool:
+    return any((directory / m).exists() for m in ALL_REPO_MANIFESTS) or (
+        (directory / "Assets").is_dir() and (directory / "ProjectSettings").is_dir()
+    )
+
+
+def _scope_roots(repo: Path | None, git_root: Path | None) -> List[Path]:
+    """Walk upward from repo to git_root and stop at the nearest sub-package manifest to prevent monorepo leakage."""
+    if repo is None:
+        return [git_root] if git_root is not None else []
+    cur = repo.resolve()
+    stop = git_root.resolve() if git_root is not None else cur
+    visited: List[Path] = []
+    while True:
+        visited.append(cur)
+        if _has_project_manifest(cur):
+            return [cur]
+        if cur == stop or cur.parent == cur:
+            break
+        cur = cur.parent
+    return visited
+
+
+def _collect_cargo_table_deps(tbl: object, out: Set[str]) -> None:
+    if not isinstance(tbl, dict):
+        return
+    for key, val in tbl.items():
+        out.add(key.lower())
+        if isinstance(val, dict) and isinstance(val.get("package"), str):
+            out.add(val["package"].lower())
+
+
+def _extract_toml_cargo_deps(txt: str) -> Set[str]:
+    if tomllib is not None:
+        try:
+            data = tomllib.loads(txt)
+        except Exception:
+            data = None
+        if isinstance(data, dict):
+            names: Set[str] = set()
+            for sec in ("dependencies", "dev-dependencies", "build-dependencies"):
+                _collect_cargo_table_deps(data.get(sec), names)
+            ws = data.get("workspace")
+            if isinstance(ws, dict):
+                _collect_cargo_table_deps(ws.get("dependencies"), names)
+            targets = data.get("target")
+            if isinstance(targets, dict):
+                for tval in targets.values():
+                    if isinstance(tval, dict):
+                        for sec in ("dependencies", "dev-dependencies", "build-dependencies"):
+                            _collect_cargo_table_deps(tval.get(sec), names)
+            return names & GAME_RUST_PACKAGES
+    # Fallback for Python < 3.11: only inspect dependency sections
+    hits: Set[str] = set()
+    in_deps = False
+    for line in txt.splitlines():
+        s = line.strip()
+        if not s or s.startswith("#"):
+            continue
+        if s.startswith("["):
+            sec_low = s.lower()
+            for pkg in GAME_RUST_PACKAGES:
+                if re.match(rf"^\[(?:workspace\.|dev-|build-)?dependencies\.{re.escape(pkg)}\]", sec_low):
+                    hits.add(pkg)
+            in_deps = "dependencies" in sec_low
+            continue
+        if in_deps:
+            for pkg in GAME_RUST_PACKAGES:
+                if re.match(rf"^{re.escape(pkg)}(?:\s*=|\.)", s) or re.search(rf"""package\s*=\s*["']{re.escape(pkg)}["']""", s):
+                    hits.add(pkg)
+    return hits
+
+
+def _pep508_name(spec: str) -> str:
+    m = re.match(r"^\s*([A-Za-z0-9_.-]+)", spec)
+    return m.group(1).lower().replace("_", "-") if m else ""
+
+
+def _extract_pyproject_game_deps(txt: str) -> Set[str]:
+    if tomllib is not None:
+        try:
+            data = tomllib.loads(txt)
+        except Exception:
+            data = None
+        if isinstance(data, dict):
+            names: Set[str] = set()
+            proj = data.get("project")
+            if isinstance(proj, dict):
+                deps = proj.get("dependencies")
+                if isinstance(deps, list):
+                    names.update(_pep508_name(x) for x in deps if isinstance(x, str))
+                opt = proj.get("optional-dependencies")
+                if isinstance(opt, dict):
+                    for lst in opt.values():
+                        if isinstance(lst, list):
+                            names.update(_pep508_name(x) for x in lst if isinstance(x, str))
+            dep_groups = data.get("dependency-groups")
+            if isinstance(dep_groups, dict):
+                for lst in dep_groups.values():
+                    if isinstance(lst, list):
+                        names.update(_pep508_name(x) for x in lst if isinstance(x, str))
+            poetry = data.get("tool", {}).get("poetry") if isinstance(data.get("tool"), dict) else None
+            if isinstance(poetry, dict):
+                for key in ("dependencies", "dev-dependencies"):
+                    tbl = poetry.get(key)
+                    if isinstance(tbl, dict):
+                        names.update(k.lower().replace("_", "-") for k in tbl)
+                groups = poetry.get("group")
+                if isinstance(groups, dict):
+                    for gval in groups.values():
+                        if isinstance(gval, dict) and isinstance(gval.get("dependencies"), dict):
+                            names.update(k.lower().replace("_", "-") for k in gval["dependencies"])
+            return names & GAME_PY_PACKAGES
+    # Fallback for Python < 3.11: only match dependency-style assignments inside dependency blocks
+    hits: Set[str] = set()
+    in_deps = False
+    for line in txt.splitlines():
+        s = line.strip()
+        if not s or s.startswith("#"):
+            continue
+        if s.startswith("["):
+            in_deps = "dependencies" in s.lower()
+            continue
+        if re.match(r"^dependencies\s*=", s, re.I):
+            in_deps = True
+        if in_deps:
+            for pkg in GAME_PY_PACKAGES:
+                if re.search(rf"""(?:^|["']){re.escape(pkg)}(?:[\s"'\[\]><=!~;,]|$)""", s, re.I):
+                    hits.add(pkg)
+            if s.endswith("]"):
+                in_deps = False
+    return hits
+
+
+def detect_repo_game_signals(
+    repo: Path | None,
+    git_root: Path | None,
+    touched_exts: Set[str],
+    touched_names: Set[str],
+    check_repo_level: bool,
+) -> List[str]:
+    signals: List[str] = []
+    roots = _scope_roots(repo, git_root)
+
+    # 1. JS/TS package.json
+    if check_repo_level or bool(touched_exts & GAME_JS_EXTS) or ("package.json" in touched_names):
+        for root in roots:
+            pkg = root / "package.json"
+            if not pkg.is_file():
+                continue
+            try:
+                data = json.loads(pkg.read_text(errors="ignore"))
+            except (OSError, json.JSONDecodeError):
+                break
+            if isinstance(data, dict):
+                hits: Set[str] = set()
+                for section in ("dependencies", "devDependencies", "peerDependencies"):
+                    deps = data.get(section)
+                    if isinstance(deps, dict):
+                        for name in deps:
+                            if name in GAME_NPM_PACKAGES:
+                                hits.add(name)
+                if hits:
+                    signals.append(f"package.json engine dep: {', '.join(sorted(hits))}")
+            break
+
+    # 2. Rust Cargo.toml (Bevy, etc.)
+    if check_repo_level or (".rs" in touched_exts) or ("cargo.toml" in touched_names):
+        for root in roots:
+            fp = root / "Cargo.toml"
+            if not fp.is_file():
+                continue
+            try:
+                hits_rs = sorted(_extract_toml_cargo_deps(fp.read_text(errors="ignore")))
+            except OSError:
+                break
+            if hits_rs:
+                signals.append(f"Cargo.toml engine dep: {', '.join(hits_rs)}")
+            break
+
+    # 3. Python pyproject.toml / requirements.txt (Pygame, Arcade, Panda3D)
+    if check_repo_level or (".py" in touched_exts) or bool(touched_names & {"pyproject.toml", "requirements.txt"}):
+        for root in roots:
+            py_proj = root / "pyproject.toml"
+            req_txt = root / "requirements.txt"
+            if not py_proj.is_file() and not req_txt.is_file():
+                continue
+            hits_py: Set[str] = set()
+            if py_proj.is_file():
+                try:
+                    hits_py.update(_extract_pyproject_game_deps(py_proj.read_text(errors="ignore")))
+                except OSError:
+                    pass
+            if req_txt.is_file():
+                try:
+                    for line in req_txt.read_text(errors="ignore").splitlines():
+                        s = line.strip()
+                        if not s or s.startswith("#"):
+                            continue
+                        name = _pep508_name(s)
+                        if name in GAME_PY_PACKAGES:
+                            hits_py.add(name)
+                except OSError:
+                    pass
+            if hits_py:
+                signals.append(f"Python manifest engine dep: {', '.join(sorted(hits_py))}")
+            break
+
+    # 4. Godot / Unity project markers
+    if (
+        check_repo_level
+        or bool(touched_exts & ({".cs", ".gd", ".tscn", ".tres", ".unity", ".prefab"} | GAME_ASSET_EXTS))
+        or ("project.godot" in touched_names)
+    ):
+        for root in roots:
+            if (root / "project.godot").is_file():
+                signals.append("game project marker: project.godot")
+                break
+            if (root / "Assets").is_dir() and (root / "ProjectSettings").is_dir():
+                signals.append("game project marker: Unity Assets/ProjectSettings")
+                break
+
+    return signals
+
+
 def detect_async_and_stack(
     repo: Path | None,
     git_root: Path | None,
     files: List[str],
     summary_low: str,
-) -> Tuple[bool, str, List[str], bool]:
+    all_files: List[str] | None = None,
+) -> Tuple[bool, str, List[str], bool, bool, List[str]]:
     has_ui = False
     has_be = False
+    has_explicit_be = False
     has_async = False
     boundary_hits: List[str] = []
+    game_signals: List[str] = []
+
+    raw_files = all_files if all_files is not None else files
+    non_doc_files = [f for f in raw_files if not is_doc_only_file(f)]
+    touched_exts = {Path(f.replace("\\", "/")).suffix.lower() for f in non_doc_files}
+    touched_names = {Path(f.replace("\\", "/")).name.lower() for f in non_doc_files}
 
     for f in files:
         norm = f.replace("\\", "/")
         ext = Path(norm).suffix.lower()
         if ext in UI_EXTS or "/public/" in f"/{norm}" or "/frontend/" in f"/{norm}" or "/components/" in f"/{norm}":
             has_ui = True
-        if ext in {".py", ".go", ".rs", ".java", ".rb", ".sql"} or any(
-            k in f"/{norm.lower()}" for k in BE_PATH_MARKERS
-        ):
+        is_be_marker = any(k in f"/{norm.lower()}" for k in BE_PATH_MARKERS)
+        if ext in {".py", ".go", ".rs", ".java", ".rb", ".sql"} or is_be_marker:
             has_be = True
+        if ext in {".go", ".java", ".rb", ".sql"} or is_be_marker:
+            has_explicit_be = True
         if BOUNDARY_PATH_RE.search(norm):
             boundary_hits.append(norm)
+        if ext in GAME_ASSET_EXTS:
+            game_signals.append(f"game/shader file: {norm}")
         if ext in (CODE_EXTS | UI_EXTS):
             fp = None
             if repo and (repo / norm).is_file():
@@ -377,18 +658,38 @@ def detect_async_and_stack(
                     txt = fp.read_text(errors="ignore")
                     if ASYNC_CONCURRENCY_RE.search(txt):
                         has_async = True
+                    if ext != ".py":
+                        if GAME_IMPORT_RE.search(txt) or WEBGL_API_RE.search(txt):
+                            game_signals.append(f"3D/game engine import or WebGL API in {norm}")
+                    elif GAME_IMPORT_RE.search(txt):
+                        game_signals.append(f"game engine import in {norm}")
                 except OSError:
                     pass
+
+    # Repo-level manifests trigger on pre-coding (--no-git-diff with no files) or when non-doc files (code, tests, or manifests) match
+    check_repo_level = len(raw_files) == 0
+    if check_repo_level or non_doc_files:
+        game_signals.extend(detect_repo_game_signals(repo, git_root, touched_exts, touched_names, check_repo_level))
+
+    if GAME_SUMMARY_RE.search(summary_low):
+        game_signals.append("summary mentions 3D/WebGL/game-loop work")
+
+    is_realtime_game = bool(game_signals)
 
     summary_ui = bool(UI_SUMMARY_RE.search(summary_low))
     summary_be = bool(BE_SUMMARY_RE.search(summary_low))
     if not files:
         has_ui = summary_ui
         has_be = summary_be
+        has_explicit_be = summary_be
     elif summary_ui:
         has_ui = True
 
-    if has_ui and has_be:
+    if is_realtime_game and has_explicit_be:
+        stack = "Game / Real-Time Simulation + Backend"
+    elif is_realtime_game:
+        stack = "Game / Real-Time Simulation"
+    elif has_ui and has_be:
         stack = "Full-Stack (FE + BE)"
     elif has_ui:
         stack = "Frontend / UI"
@@ -396,7 +697,7 @@ def detect_async_and_stack(
         stack = "Backend / Service / CLI"
     else:
         stack = "General Code / Scripts"
-    return has_async, stack, boundary_hits, has_ui
+    return has_async, stack, boundary_hits, has_ui, is_realtime_game, sorted(set(game_signals))
 
 
 def recommend(args: argparse.Namespace) -> Dict:
@@ -435,7 +736,9 @@ def recommend(args: argparse.Namespace) -> Dict:
     shared_files = [f for f in non_test_files if is_shared_file(f)]
     caller_fanout = scan_caller_fanout(git_root or repo, shared_files or non_test_files, subdir_prefix) if (repo and non_test_files) else {}
     summary_low = (args.summary or "").lower()
-    has_async, stack, boundary_hits, has_ui = detect_async_and_stack(repo, git_root, non_test_files, summary_low)
+    has_async, stack, boundary_hits, has_ui, is_realtime_game, game_signals = detect_async_and_stack(
+        repo, git_root, non_test_files, summary_low, all_files=files
+    )
 
     t2_summary = [(dim, label) for dim, pat, label in TIER2_SUMMARY_SIGNALS if re.search(pat, summary_low)]
     t3_summary = [label for pat, label in TIER3_SUMMARY_SIGNALS if re.search(pat, summary_low)]
@@ -469,8 +772,8 @@ def recommend(args: argparse.Namespace) -> Dict:
         tier2_reasons.append("Async / network / concurrency primitives detected (race & reload risk)")
         risk_dim_keys.add("async")
 
-    if stack == "Full-Stack (FE + BE)":
-        tier2_reasons.append("Full-stack FE + BE wire boundary (requires real-payload verification)")
+    if stack in ("Full-Stack (FE + BE)", "Game / Real-Time Simulation + Backend"):
+        tier2_reasons.append("Full-stack client + backend wire boundary (requires real-payload verification)")
         risk_dim_keys.add("fullstack")
 
     if len(modules) >= 4 or len(non_test_files) >= 15:
@@ -490,6 +793,24 @@ def recommend(args: argparse.Namespace) -> Dict:
     if len(risk_dim_keys) >= 3:
         tier3_reasons.append(f"Combines {len(risk_dim_keys)} independent risk dimensions ({', '.join(sorted(risk_dim_keys))})")
 
+    is_review = args.kind == "review"
+    ui_gate_scope = (
+        "BEFORE council; HTML/CSS HUD & menus only, skip DOM geometry on pure <canvas>"
+        if is_realtime_game
+        else "BEFORE council"
+    )
+    game_gate_line = (
+        "Real-Time / Game Gate: read references/realtime-and-game-verification.md (verify no-render simulation checks, multiplayer race/packet ordering, and 1x pre-merge GPU/perf smoke)"
+        if is_review
+        else "Real-Time / Game Gate: read references/realtime-and-game-verification.md (decouple simulation ticks from 3D render via ?norender/stepSim, fast logic checks per edit, 1x GPU/perf smoke at stack top, design multiplayer races upfront)"
+    )
+
+    slow_suite_skip = (
+        "SKIP re-running slow full E2E/perf suites repeatedly during review (verify targeted checks once; max 2 retries on flakes)"
+        if is_review
+        else "SKIP repeating slow full E2E/perf suites on intermediate commits (fast checks per edit, full suite once at stack top; max 2 retries on flakes)"
+    )
+
     if tier3_reasons:
         tier = 3
         tier_name = "Tier 3 (FULL RIGOR)"
@@ -497,21 +818,29 @@ def recommend(args: argparse.Namespace) -> Dict:
             "Upfront: /pstack:how + /pstack:architect (2 sketches) [+ /pstack:statechart if stateful]",
             "Build: keep your current build model + ponytail discipline in verifiable commits",
         ]
+        if is_realtime_game:
+            run_tools.append(game_gate_line)
         if has_ui:
             run_tools.append(
-                "UI Gate (BEFORE council): Layer 1 ($0 DOM Oracle) + Layer 2 (~$0.04-0.20 Blind Visual & Heuristic Critic) + Layer 3 Chartered Exploratory UX Pass -> pass Layer 1/2 findings to council seats"
+                f"UI Gate ({ui_gate_scope}): Layer 1 ($0 DOM Oracle) + Layer 2 (~$0.04-0.20 Blind Visual & Heuristic Critic) + Layer 3 Chartered Exploratory UX Pass -> pass Layer 1/2 findings to council seats"
             )
         interrogate_clause = (
             " + runnable /pstack:interrogate (proof-only for BE/security)"
             if ("Backend" in stack or "Full-Stack" in stack or "auth_money" in risk_dim_keys)
             else ""
         )
+        t3_policy = (
+            "report P0/P1 findings and P2/P3 polish separately; HARD CAP 3 rounds if asked to re-review"
+            if is_review
+            else "fix P0/P1, verify clean fixes directly, re-invoke council only on redesign or unresolved P0/P1, HARD CAP 3 rounds"
+        )
         run_tools.append(
-            f"Review: ponytail-review trim -> /pstack:blast-radius{interrogate_clause} -> 3-Model Council (fresh-context GPT-6.2-Sol High on codex + Gemini 4 Neon High on antigravity + Claude Opus 5.5 High on native claudeAgent effort:high, never Antigravity; HARD CAP 3 rounds)"
+            f"Review: ponytail-review trim -> /pstack:blast-radius{interrogate_clause} -> Round-1 3-Model Council (fresh-context GPT-6.2-Sol High on codex + Gemini 4 Neon High on antigravity + Claude Opus 5.5 High on native claudeAgent effort:high, never Antigravity; {t3_policy})"
         )
         skip_tools = [
             "SKIP /pstack:arena full-code duplicate builds unless explicitly requested",
             "NEVER route Claude Opus through Antigravity and NEVER exceed 3 council rounds",
+            slow_suite_skip,
         ]
     elif tier2_reasons:
         tier = 2
@@ -520,16 +849,24 @@ def recommend(args: argparse.Namespace) -> Dict:
             "Upfront: /pstack:how (1 read-only explorer) + Layer 0 real payload/DOM check -> 5-bullet Design Lock",
             "Build: keep your current build model + ponytail discipline + real-payload tests (happy + 404/empty + error)",
         ]
+        if is_realtime_game:
+            run_tools.append(game_gate_line)
         if has_ui:
             run_tools.append(
-                "UI Gate (BEFORE council): Layer 1 ($0 DOM Oracle across desktop+mobile) + Layer 2 (~$0.04-0.20 Blind Visual & Heuristic Critic -> auto-fix Bucket A + rank Bucket B) -> pass findings to both council seats to cross-check against code"
+                f"UI Gate ({ui_gate_scope}): Layer 1 ($0 DOM Oracle across desktop+mobile) + Layer 2 (~$0.04-0.20 Blind Visual & Heuristic Critic -> auto-fix Bucket A + rank Bucket B) -> pass findings to both council seats to cross-check against code"
             )
+        t2_policy = (
+            "report P0/P1 findings and P2/P3 polish separately; do not run 3-model /council"
+            if is_review
+            else "fix P0/P1, coordinator verifies clean fixes; Round 2 council only on redesign or disputed P0/P1, max 2 rounds; do not run 3-model /council"
+        )
         run_tools.append(
-            "Review: ponytail-review trim -> 2-Model Fast Council locked to fresh-context GPT-6.2-Sol High (codex, reasoningEffort:high) + Gemini 4 Neon High (antigravity, thought_level:high) regardless of implementor (max 2 rounds; do not run 3-model /council) [+ /pstack:blast-radius if risky BE]"
+            f"Review: ponytail-review trim -> Round-1 2-Model Fast Council locked to fresh-context GPT-6.2-Sol High (codex, reasoningEffort:high) + Gemini 4 Neon High (antigravity, thought_level:high) regardless of implementor ({t2_policy}) [+ /pstack:blast-radius if risky BE]"
         )
         skip_tools = [
             "SKIP 3rd Opus council seat unless a blocker is disputed",
             "SKIP /pstack:arena, /pstack:statechart (unless complex races), and 60-turn static interrogate",
+            slow_suite_skip,
         ]
     else:
         tier = 1
@@ -537,12 +874,23 @@ def recommend(args: argparse.Namespace) -> Dict:
         run_tools = [
             "Build: keep your current build model + direct local read + ponytail discipline + 1 focused behavior test",
         ]
+        if is_realtime_game:
+            run_tools.append(
+                "Real-Time / Game Gate: read references/realtime-and-game-verification.md (verify logic checks skip 3D render and GPU/perf smoke ran once)"
+                if is_review
+                else "Real-Time / Game Gate: read references/realtime-and-game-verification.md (skip 3D rendering in logic checks; run GPU/perf smoke once pre-merge)"
+            )
         if has_ui:
-            run_tools.append("UI Gate (BEFORE review): Layer 1 ($0 DOM Oracle) + quick Layer 2 (~$0.04-0.20 Blind Visual Critic)")
+            run_tools.append(
+                f"UI Gate ({'BEFORE review; HTML/CSS HUD & menus only' if is_realtime_game else 'BEFORE review'}): Layer 1 ($0 DOM Oracle) + quick Layer 2 (~$0.04-0.20 Blind Visual Critic)"
+            )
         run_tools.append("Review: ponytail-review (~$0.50-$1) OR 1 sol-loop (max 2 rounds, stop on nits)")
         skip_tools = [
             "SKIP /pstack:how fan-out, /pstack:architect, /pstack:arena, /pstack:statechart, /pstack:interrogate, and /council",
         ]
+
+    if is_realtime_game:
+        skip_tools.append("SKIP rendering 3D frames during headless logic checks and SKIP DOM geometry audits on pure <canvas> changes")
 
     if args.kind == "review":
         run_tools = ["Review mode: read-only, skip Upfront/Build/Design Lock"] + [
@@ -572,6 +920,8 @@ def recommend(args: argparse.Namespace) -> Dict:
         "tier_name": tier_name,
         "stack": stack,
         "has_ui": has_ui,
+        "is_realtime_game": is_realtime_game,
+        "game_signals": game_signals,
         "kind": args.kind,
         "base_ref": base_ref or "(working tree / tracked files)",
         "files_analyzed": len(non_test_files),
@@ -612,6 +962,8 @@ def main() -> int:
 
     print(f"TIER:  {res['tier_name']}")
     print(f"STACK: {res['stack']} (UI gate: {'ON' if res['has_ui'] else 'OFF'})")
+    if res.get("is_realtime_game") and res.get("game_signals"):
+        print(f"GAME:  {'; '.join(res['game_signals'])}")
     print(f"SCOPE: {res['files_analyzed']} non-test files across {len(res['modules'])} module(s): {', '.join(res['modules']) or '(none)'}")
     print("\nWHY:")
     for r in res["reasons"]:
