@@ -83,6 +83,8 @@ ASYNC_CONCURRENCY_RE = re.compile(
     r"BroadcastChannel|transaction|BEGIN\s+TRANSACTION|FOR\s+UPDATE|optimistic|"
     r"debounce|throttle)\b"
 )
+DELIVERABLE_RE = re.compile(r"\b(pdf|slides?|pptx|deck|html report|visual layout)\b", re.I)
+GAME_UI_RE = re.compile(r"\b(canvas|hud|webgl|webgpu|shader|render(?:er|ing)?|menus?)\b", re.I)
 UI_SUMMARY_RE = re.compile(
     r"\b(ui|ux|page|screen|button|form|table|panel|sidebar|header|footer|modal|"
     r"dialog|layout|responsive|mobile|dashboard|css|style|theme|visual|tooltip|"
@@ -114,6 +116,72 @@ TIER3_SUMMARY_SIGNALS: List[Tuple[str, str]] = [
         "High-stakes security, money, or data migration path",
     ),
 ]
+
+
+# Model roles: read ~/.ai-skills/model-roles.json if present, else these portable defaults.
+ROLES_REGISTRY = "~/.ai-skills/model-roles.json"
+_DEFAULT_ROLE_LABELS: Dict = {
+    "explore": "GPT-6.3-Astra High + Gemini 4 Neon High",
+    "architect": "Gemini 4 Neon High",
+    "architect_t3": "Gemini 4 Neon High + Claude Fable 5.2 High",
+    "be": "GPT-6.3-Astra High",
+    "fe": "Claude Opus 5.5 High",
+    "t1": "GPT-6.3-Astra High + Gemini 4 Neon High", "t1_n": 2, "t1_rounds": 2,
+    "t2": "GPT-6.3-Astra High + Gemini 4 Neon High + Claude Opus 5.5 High", "t2_n": 3, "t2_rounds": 2,
+    "t3": "Claude Opus 5.5 High + Gemini 4 Neon High + GPT-6.3-Astra High + Claude Fable 5.2 High", "t3_n": 4, "t3_rounds": 3,
+    "source": "built-in defaults",
+}
+
+
+def _load_role_labels() -> Dict:
+    """Keep valid role edits when one label or round limit is broken."""
+    path = Path(os.path.expanduser(ROLES_REGISTRY))
+    out = dict(_DEFAULT_ROLE_LABELS)
+    try:
+        reg = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(reg, dict) or not all(isinstance(reg.get(k), dict) for k in ("roles", "models")):
+            raise ValueError("expected models and roles objects")
+    except FileNotFoundError:
+        return out
+    except (OSError, ValueError) as exc:
+        print(f"WARNING: {path}: {exc}. Using built-in defaults.", file=sys.stderr)
+        return out
+
+    fields = {"be": "coder_default", "fe": "coder_fe_and_deliverables", "explore": "explore_rca",
+              "architect": "architect_t1_t2", "architect_t3": "architect_t3",
+              "t1": "review_t1_council", "t2": "review_t2_council", "t3": "review_t3_council"}
+    invalid = []
+    for field, name in fields.items():
+        role = reg["roles"].get(name)
+        if not isinstance(role, dict):
+            invalid.append(name)
+            continue
+        keys = role.get("models")
+        try:
+            if not isinstance(keys, list) or not keys or not all(isinstance(k, str) and k.strip() for k in keys):
+                raise ValueError
+            minimum = out.get(field + "_n", 2 if field in ("explore", "architect_t3") else 1)
+            if len(set(keys)) < minimum:
+                raise ValueError
+            labels = [reg["models"][key]["label"] for key in keys]
+            if not all(isinstance(label, str) and label.strip() for label in labels):
+                raise ValueError
+            out[field] = " + ".join(label.strip().replace(" (", " ").replace(")", "") for label in labels)
+            if field + "_n" in out:
+                out[field + "_n"] = len(labels)
+        except (KeyError, TypeError, ValueError):
+            invalid.append(name + ".models/label")
+        if field + "_rounds" in out:
+            rounds = role.get("max_rounds")
+            if type(rounds) is int and rounds > 0:
+                out[field + "_rounds"] = rounds
+            else:
+                invalid.append(name + ".max_rounds")
+    out["source"] = str(path)
+    if invalid:
+        print(f"WARNING: {path}: using built-in defaults for invalid {', '.join(invalid)}", file=sys.stderr)
+        out["source"] += " + built-in defaults"
+    return out
 
 
 def run_git(repo: Path, args: List[str]) -> Tuple[int, str]:
@@ -682,10 +750,14 @@ def detect_async_and_stack(
         has_ui = summary_ui
         has_be = summary_be
         has_explicit_be = summary_be
-    elif summary_ui:
-        has_ui = True
+    else:
+        has_ui = has_ui or summary_ui
+        if has_ui and summary_be:
+            has_be = has_explicit_be = True
 
-    if is_realtime_game and has_explicit_be:
+    if DELIVERABLE_RE.search(summary_low) and not (has_ui and has_be):
+        stack = "Deliverable / Visual Layout"
+    elif is_realtime_game and has_explicit_be:
         stack = "Game / Real-Time Simulation + Backend"
     elif is_realtime_game:
         stack = "Game / Real-Time Simulation"
@@ -698,6 +770,18 @@ def detect_async_and_stack(
     else:
         stack = "General Code / Scripts"
     return has_async, stack, boundary_hits, has_ui, is_realtime_game, sorted(set(game_signals))
+
+
+def is_game_logic(files: List[str], summary: str) -> bool:
+    """Route simulation logic separately from rendering and HUD work."""
+    if GAME_UI_RE.search(summary) or any(
+        re.search(r"(?:^|[./_-])(canvas|hud|ui|renderer|menu)(?:[./_-]|$)", f, re.I) for f in files
+    ):
+        return False
+    if "headless" in summary:
+        return True
+    return (bool(files) and all(Path(f).suffix.lower() in {".py", ".ts"} for f in files)
+            and bool(re.search(r"\b(logic|physics|tick|engine|simulation|game loop)\b", summary)))
 
 
 def recommend(args: argparse.Namespace) -> Dict:
@@ -811,12 +895,25 @@ def recommend(args: argparse.Namespace) -> Dict:
         else "SKIP repeating slow full E2E/perf suites on intermediate commits (fast checks per edit, full suite once at stack top; max 2 retries on flakes)"
     )
 
+    R = _load_role_labels()
+    if stack in ("Full-Stack (FE + BE)", "Game / Real-Time Simulation + Backend"):
+        builder = f"BE -> {R['be']} + FE -> {R['fe']}"
+    elif stack == "Deliverable / Visual Layout":
+        builder = f"{R['fe']} (deliverables)"
+    elif is_realtime_game and not has_ui and is_game_logic(non_test_files, summary_low):
+        builder = f"{R['be']} (game logic)"
+    elif stack in ("Frontend / UI", "Game / Real-Time Simulation"):
+        builder = f"{R['fe']} (FE/UI)"
+    else:
+        builder = f"{R['be']} (BE/CLI/lib/scripts)"
+    builder += " (outside T3 Code: your current model)"
+
     if tier3_reasons:
         tier = 3
         tier_name = "Tier 3 (FULL RIGOR)"
         run_tools = [
-            "Upfront: /pstack:how + /pstack:architect (2 sketches) [+ /pstack:statechart if stateful]",
-            "Build: keep your current build model + ponytail discipline in verifiable commits",
+            f"Upfront: /pstack:how (parallel explore_rca: {R['explore']}) + /pstack:architect ({R['architect_t3']}, 2 sketches) [+ /pstack:statechart if stateful]",
+            f"Build: {builder} + ponytail discipline in verifiable commits",
         ]
         if is_realtime_game:
             run_tools.append(game_gate_line)
@@ -830,41 +927,41 @@ def recommend(args: argparse.Namespace) -> Dict:
             else ""
         )
         t3_policy = (
-            "report P0/P1 findings and P2/P3 polish separately; HARD CAP 3 rounds if asked to re-review"
+            f"report P0/P1 findings and P2/P3 polish separately; HARD CAP {R['t3_rounds']} rounds if asked to re-review"
             if is_review
-            else "fix P0/P1, verify clean fixes directly, re-invoke council only on redesign or unresolved P0/P1, HARD CAP 3 rounds"
+            else f"fix P0/P1, verify clean fixes directly, re-invoke council only on redesign or unresolved P0/P1, HARD CAP {R['t3_rounds']} rounds"
         )
         run_tools.append(
-            f"Review: ponytail-review trim -> /pstack:blast-radius{interrogate_clause} -> Round-1 3-Model Council (fresh-context GPT-6.2-Sol High on codex + Gemini 4 Neon High on antigravity + Claude Opus 5.5 High on native claudeAgent effort:high, never Antigravity; {t3_policy})"
+            f"Review: ponytail-review trim -> /pstack:blast-radius{interrogate_clause} -> Round-1 {R['t3_n']}-Model Council (fresh-context {R['t3']}; Claude seats on native claudeAgent effort:high, never Antigravity; {t3_policy})"
         )
         skip_tools = [
             "SKIP /pstack:arena full-code duplicate builds unless explicitly requested",
-            "NEVER route Claude Opus through Antigravity and NEVER exceed 3 council rounds",
+            f"NEVER route Claude (Opus or Fable) through Antigravity and NEVER exceed {R['t3_rounds']} council rounds",
             slow_suite_skip,
         ]
     elif tier2_reasons:
         tier = 2
         tier_name = "Tier 2 (TARGETED RIGOR)"
         run_tools = [
-            "Upfront: /pstack:how (1 read-only explorer) + Layer 0 real payload/DOM check -> 5-bullet Design Lock",
-            "Build: keep your current build model + ponytail discipline + real-payload tests (happy + 404/empty + error)",
+            f"Upfront: /pstack:how (parallel explore_rca: {R['explore']}) + Layer 0 real payload/DOM check -> 5-bullet Design Lock ({R['architect']})",
+            f"Build: {builder} + ponytail discipline + real-payload tests (happy + 404/empty + error)",
         ]
         if is_realtime_game:
             run_tools.append(game_gate_line)
         if has_ui:
             run_tools.append(
-                f"UI Gate ({ui_gate_scope}): Layer 1 ($0 DOM Oracle across desktop+mobile) + Layer 2 (~$0.04-0.20 Blind Visual & Heuristic Critic -> auto-fix Bucket A + rank Bucket B) -> pass findings to both council seats to cross-check against code"
+                f"UI Gate ({ui_gate_scope}): Layer 1 ($0 DOM Oracle across desktop+mobile) + Layer 2 (~$0.04-0.20 Blind Visual & Heuristic Critic -> auto-fix Bucket A + rank Bucket B) -> pass findings to all council seats to cross-check against code"
             )
         t2_policy = (
-            "report P0/P1 findings and P2/P3 polish separately; do not run 3-model /council"
+            f"report P0/P1 findings and P2/P3 polish separately, max {R['t2_rounds']} rounds"
             if is_review
-            else "fix P0/P1, coordinator verifies clean fixes; Round 2 council only on redesign or disputed P0/P1, max 2 rounds; do not run 3-model /council"
+            else f"fix P0/P1, coordinator verifies clean fixes; Round 2 council only on redesign or disputed P0/P1, max {R['t2_rounds']} rounds"
         )
         run_tools.append(
-            f"Review: ponytail-review trim -> Round-1 2-Model Fast Council locked to fresh-context GPT-6.2-Sol High (codex, reasoningEffort:high) + Gemini 4 Neon High (antigravity, thought_level:high) regardless of implementor ({t2_policy}) [+ /pstack:blast-radius if risky BE]"
+            f"Review: ponytail-review trim -> Round-1 {R['t2_n']}-Model Council (fresh-context {R['t2']}, all High effort; Claude seat on native claudeAgent, never Antigravity; {t2_policy}) [+ /pstack:blast-radius if risky BE]"
         )
         skip_tools = [
-            "SKIP 3rd Opus council seat unless a blocker is disputed",
+            f"SKIP the {R['t3_n']}-Model Tier 3 council (extra Fable seat) unless the tier escalates",
             "SKIP /pstack:arena, /pstack:statechart (unless complex races), and 60-turn static interrogate",
             slow_suite_skip,
         ]
@@ -872,7 +969,8 @@ def recommend(args: argparse.Namespace) -> Dict:
         tier = 1
         tier_name = "Tier 1 (LEAN)"
         run_tools = [
-            "Build: keep your current build model + direct local read + ponytail discipline + 1 focused behavior test",
+            f"Upfront: parallel explore_rca ({R['explore']}) -> short spec by {R['architect']}",
+            f"Build: {builder} + direct local read + ponytail discipline + 1 focused behavior test",
         ]
         if is_realtime_game:
             run_tools.append(
@@ -884,9 +982,9 @@ def recommend(args: argparse.Namespace) -> Dict:
             run_tools.append(
                 f"UI Gate ({'BEFORE review; HTML/CSS HUD & menus only' if is_realtime_game else 'BEFORE review'}): Layer 1 ($0 DOM Oracle) + quick Layer 2 (~$0.04-0.20 Blind Visual Critic)"
             )
-        run_tools.append("Review: ponytail-review (~$0.50-$1) OR 1 sol-loop (max 2 rounds, stop on nits)")
+        run_tools.append(f"Review: ponytail-review + {R['t1_n']}-Model Fast Council (review_t1_council: fresh {R['t1']}, max {R['t1_rounds']} rounds, stop on nits)")
         skip_tools = [
-            "SKIP /pstack:how fan-out, /pstack:architect, /pstack:arena, /pstack:statechart, /pstack:interrogate, and /council",
+            f"SKIP /pstack:how fan-out, /pstack:architect, /pstack:arena, /pstack:statechart, /pstack:interrogate, and {R['t2_n']}/{R['t3_n']}-Model /council",
         ]
 
     if is_realtime_game:
@@ -936,6 +1034,7 @@ def recommend(args: argparse.Namespace) -> Dict:
         "missing_skills": missing,
         "skill_notes": skill_notes,
         "skip": skip_tools,
+        "role_source": R["source"],
     }
 
 
@@ -974,6 +1073,7 @@ def main() -> int:
     print("\nSKIP (TOKEN GUARD):")
     for s in res["skip"]:
         print(f"  - {s}")
+    print(f"\nMODEL ROLES FROM: {res['role_source']}")
     return 0
 
 
