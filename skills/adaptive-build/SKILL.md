@@ -1,6 +1,6 @@
 ---
 name: adaptive-build
-description: Adaptive 3-tier build and review orchestrator for any repo. Zero-token triage, ponytail, pstack, locked cross-provider councils, and DOM + blind visual UX audits. Use for "/adaptive-build", "/adaptive-build review", or "smart build".
+description: Adaptive 3-tier build and review orchestrator for any repo. Zero-token triage, ponytail, pstack, locked cross-provider councils, and DOM + blind visual UX audits. Use for "/adaptive-build", "/adaptive-build review", "/adaptive-build hillclimb", or "smart build".
 ---
 
 # Adaptive Build & Review (Project-Agnostic 3-Tier Orchestrator)
@@ -9,7 +9,7 @@ One skill for both **Development** and **Review** on any codebase across **Claud
 
 1. **Zero-token Change Impact Analysis (`scripts/adaptive_triage.py`)** to classify risk into Tier 1, 2, or 3 before spending tokens.
 2. **One role per tool (zero stacking)** across `ponytail`, selective `pstack` skills, `sol-loop`, and tiered councils (Tier 1: 2-Model Astra + Neon; Tier 2: 3-Model adding Opus; Tier 3: 4-Model adding Fable), with hard round caps.
-3. **Autonomous Visual & Common-Sense UX Inspection** (`scripts/browser_audit.mjs` + `scripts/ui_geometry_audit.js` + blind heuristic critic) so UI layout bugs and unspoken usability flaws are caught before pushing, without the human eyeballing every screen manually.
+3. **Autonomous Visual & Common-Sense UX Inspection** (`scripts/browser_audit.mjs` + `scripts/ui_geometry_audit.js` + blind heuristic critic) so UI layout bugs and unspoken usability flaws are caught before pushing.
 
 ### Why This Exact Setup Works (Benchmark Summary)
 
@@ -19,8 +19,8 @@ One skill for both **Development** and **Review** on any codebase across **Claud
 - **`GPT-6.2-Sol (High) + Gemini 4 Neon (High)` wins Tier 2 regardless of implementor:** Across a paired 2x2 test (both Neon-authored and Sol-authored feature builds), `Sol + Neon` caught **96.3%** and **96.2%** of real bugs at **USD 1.06 to USD 1.14** per council with **0 regressions**. Swapping in Claude Opus 5.5 cost roughly 2x more and, when replacing Sol, dropped recall to **73.1%** and introduced a form regression. (Role upgraded to GPT-6.3-Astra High on 2026-12-12. Default Codex model is now ALWAYS `<catalog gpt-6.3-astra>` at `reasoningEffort: "high"`, NEVER `gpt-6.1-sol` or `gpt-6.2-sol` unless explicitly requested. On 2026-12-13 the active Tier 2 council added Claude Opus 5.5 High as a third seat beside Astra + Neon; this measured result covers the 2-model pair only.)
 - **Specialist Role Routing lifts first-pass build quality from 67% to 96%-100% regardless of starting model (4 Dec 2026 16-run dual-track sandbox):**
   - **Architect before Opus Build:** Running **Claude Opus 5.5 (High)** solo without a spec scored **16/24** blind live checks (`9/12` raw SpendPulse, `$2.98`, `10.5 min`). Adding a 2.6-min **Gemini 4 Neon (High)** read-only architect spec jumped Opus to **23/24** (`95.8%`, `12/12` raw) while cutting Opus build cost **27%** (`$2.18`) and time **20%** (`8.4 min`). On Tier 3, merging parallel **Neon (High) + Claude Fable 5.2 (High)** hit **24/24** (`0 P0`) with 27% leaner code than Fable alone.
-  - **Dual-Explorer Union (`GPT-6.1-Sol High + Gemini 4 Neon High`, upgraded 7 Dec 2026):** On a git-stripped real production frontend snapshot, **Sol (High)** hit **22/24** core recall (`164` verified paths) and **19.5/20** bug Root Cause Analysis (RCA), while **Neon (High)** hit `19/24` explore and `19.0/20` RCA, and **Sol + Neon together hit 23/24 explore and 20/20 RCA**. On real MR review troubleshooting (7 Dec 2026), running Neon in parallel with Sol caught 3 over-engineering / regression traps plus 5 missed edge cases before commit. (Role upgraded to GPT-6.3-Astra High on 2026-12-12.) **Mandatory rule:** NEVER run Astra alone (or Neon alone) on Explore, Troubleshooting/RCA, or Pre-Merge Review; always pair **GPT-6.3-Astra (High) + Neon (High)** in parallel so each complements and checks the other.
-  - **3-for-3 Pre-Merge Review:** Blind **GPT-6.1-Sol (High) + Gemini 4 Neon (High)** Fast Council caught 5 to 6 real client race P1s on both Neon->Opus and Fable->Opus builds, confirming `Sol + Neon` across Neon, Sol, and Opus builders. (Until 2026-12-13 the Tier 3 rule swapped the 3rd seat to **Claude Fable 5.2 (High)** when Opus built; the current Tier 3 council runs Opus, Neon, Astra and Fable together, all fresh-context.) (Role upgraded to GPT-6.3-Astra High on 2026-12-12.) Full Nov 28 2x2 data: [`author-swap-results.md`](https://github.com/WinarG14/wstack/blob/main/research/adaptive-build-benchmark/author-swap-results.md).
+  - **Dual-Explorer Union (`GPT-6.1-Sol High + Gemini 4 Neon High`, upgraded 7 Dec 2026):** On a git-stripped real production frontend snapshot, **Sol (High)** hit **22/24** core recall (`164` verified paths) and **19.5/20** bug Root Cause Analysis (RCA), while **Neon (High)** hit `19/24` explore and `19.0/20` RCA, and **Sol + Neon together hit 23/24 explore and 20/20 RCA**. On real MR review troubleshooting (7 Dec 2026), running Neon in parallel with Sol caught 3 over-engineering / regression traps plus 5 missed edge cases before commit. **Mandatory rule:** NEVER run Astra alone (or Neon alone) on Explore, Troubleshooting/RCA, or Pre-Merge Review; always pair **GPT-6.3-Astra (High) + Neon (High)** in parallel.
+  - **3-for-3 Pre-Merge Review:** Blind **GPT-6.1-Sol (High) + Gemini 4 Neon (High)** Fast Council caught 5 to 6 real client race P1s on both Neon->Opus and Fable->Opus builds, confirming `Sol + Neon` across Neon, Sol, and Opus builders. (Until 2026-12-13 the Tier 3 rule swapped the 3rd seat to **Claude Fable 5.2 (High)** when Opus built; the current Tier 3 council runs Opus, Neon, Astra and Fable together, all fresh-context.) Full Nov 28 2x2 data: [`author-swap-results.md`](https://github.com/WinarG14/wstack/blob/main/research/adaptive-build-benchmark/author-swap-results.md).
 
 ---
 
@@ -44,6 +44,14 @@ One skill for both **Development** and **Review** on any codebase across **Claud
 3. **Review seats -> ALWAYS fresh context:** Never self-review in the coordinator or builder thread, whatever your starting model.
 4. **Micro-Edit Bypass (`<= 2` files, pure copy / typo / 1-line CSS tweak, zero logic or contract change):** May execute directly in one session without multi-model handoffs (announce `"Micro-Edit Bypass"`), while still running tests/lint and Layer 1 DOM audit if UI changed. Every other Tier 1, Tier 2, and Tier 3 coding task in T3 Code uses the specialist pipeline above.
 5. **Graceful Non-T3 Fallback:** Outside T3 Code (or if a target provider is unavailable in `orchestrator_capabilities`), keep the exact same clean phase boundaries (Spec -> Build -> Fresh Review) on the available model(s) and report which specialist roles fell back.
+
+---
+
+## Eval & Hill-Climb Lane (Opt-In, Before Step 0)
+
+Explicit command: /adaptive-build hillclimb <target> ALWAYS opens this lane immediately for any target (AI prompt, skill, routing rule, or deterministic code speed/cost metric), reads ai-researcher-experiment/references/hillclimb-lane.md, and skips Step 0 onward (code winners enter Step 0).
+
+Unsolicited offer (only when hillclimb is not named): offer the lane in one line ONLY when BOTH (a) target is prompt, skill, or routing-rule text (not product code) and (b) the ask wants a measured number, benchmark, or proof; never open or offer on normal features, bugs, hotfixes, Review Mode, Micro-Edit Bypass, perf fixes without hillclimb, or for words like eval, prompt, skill, agent, model, or cost.
 
 ---
 
@@ -155,9 +163,8 @@ Use each tool for its **one sharpest job**. Never stack two tools that do the sa
 | `ponytail` (full) | Smallest complete diff, reuse existing code, zero speculative wrappers | **Every build tier (1, 2, 3)** during coding | Never skip during coding |
 | `ponytail-review` | Fast plain-English bug/risk/scale/lean trim (~USD 0.50-1) | **All tiers** pre-council trim so multi-model reviewers don't waste tokens on bloat | Skip if trivial 1-line typo fix |
 | `sol-loop` | Focused single-provider adversarial review loop (GPT-6.3-Astra High since 2026-12-12; skill name stays `sol-loop`, max 2-3 rounds) | Standalone review on request only | Skip if already running a council |
-| **2-Model Fast Council** (GPT-6.3-Astra High + Gemini 4 Neon High) | Tier 1 reviewer pair (`review_t1_council`; ~96% recall at ~USD 1.10 measured with GPT-6.2-Sol High + Neon on Tier 2 work before 2026-12-12; both seats fresh-context) | **Tier 1 default** (max 2 rounds; always pass explicit High effort; never run Astra alone) | Do not replace a seat with Opus (benchmarks showed ~2x cost and lower recall when Opus replaced the Sol seat); Tier 2 adds Opus as a 3rd seat instead |
-| **3-Model Council** (GPT-6.3-Astra High + Gemini 4 Neon High + Claude Opus 5.5 High) | 3-provider diversity (all seats fresh-context; Opus on native `claudeAgent` with `effort: "high"`, never on Antigravity) | **Tier 2 default** (`review_t2_council`, max 2 rounds; recall and cost not yet measured) | Skip on Tier 1 |
-| **4-Model Council** (Claude Opus 5.5 High + Gemini 4 Neon High + GPT-6.3-Astra High + Claude Fable 5.2 High) | Maximum diversity for high-stakes changes (all seats fresh-context; both Claude seats on native `claudeAgent`) | **Tier 3 only** (`review_t3_council`, hard cap 3 rounds) | Skip on Tier 1 and Tier 2 |
+| **Tier council** (`review_t1_council` / `review_t2_council` / `review_t3_council`) | Fresh-context review of one final diff; seats, caps, `claudeAgent` rule: Role 4 above | Once per diff at its Tier, High effort; never Astra alone | Never as an eval grader or inside climb rounds; never swap a Tier 1 seat for Opus (~2x cost, less recall) |
+| `ai-researcher-experiment` (eval lane) | Measured A/B or climb of prompt/skill/routing text | Only via the Eval & Hill-Climb Lane | Normal builds, bugs, hotfixes, reviews |
 | `/pstack:how` / `/pstack:why` | Parallel read-only `explore_rca` pair for architecture/callers (`how`) or legacy rationale (`why`) | **Tier 2/3** before changing unfamiliar or shared code | Skip on Tier 1 isolated edits |
 | `/pstack:architect` | 2 competing type/module sketches to lock single state ownership | **Tier 3** or contested **Tier 2** design | Skip for mechanical edits or settled designs |
 | `/pstack:statechart` | Formal TLC model check of state transitions & races | Async/multi-tab/retry/protocol state machines | Skip on static UI or straight CRUD |

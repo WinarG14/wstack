@@ -1,6 +1,6 @@
 ---
 name: ai-researcher-experiment
-description: Run backup-first, anti-overfit sandboxed A/B experiments (skills, prompts, code, models, UX) with visual data reports before live promotion.
+description: Run backup-first, anti-overfit sandboxed A/B experiments and evals (skills, prompts, code, models, UX) with visual data reports before live promotion. Use when asked for an A/B experiment, eval suite, hill climb, or measured before/after benchmark.
 ---
 
 # AI Researcher Experiment (Backup-First, Hypothesis-Driven A/B Lab)
@@ -27,6 +27,8 @@ Use when testing an improvement, novel idea, refactor, prompt/skill change, mode
 | **Standard** | Skill change, feature/perf optimization, routing rule | Snapshot `before/` + SHA-256 manifest, 1 to 3 candidates, dual-track (target + clean/unseen OOD), `results.tsv`, blind cross-provider check (when multi-provider), visual HTML report. |
 | **Full** | Architecture bakeoff, core workflow/harness overhaul | Multi-variant or bounded autoresearch loop (`results.tsv`, explicit `KEEP`/`DISCARD`), multi-provider parity run, fresh-context validity audit (confounds, scorer leaks, rollback), executable `rollback.sh`, post-promotion live check. |
 
+For multi-round hill climbing or a choice among eval tools, read `references/hillclimb-lane.md`.
+
 ## 5-Stage Loop
 
 ### Stage 1: Snapshot & Pre-Register
@@ -44,7 +46,7 @@ Create a dated isolated workspace (e.g., `scratch/exp_<YYYY-MM-DD>_<slug>/` or a
 - Test **two mandatory buckets**:
   1. **Target track:** Realistic or synthetic cases exercising the desired gain.
   2. **Guard & Unseen OOD track:** Clean regression cases, negative/false-positive traps, and unseen OOD scenarios (authored independently or held out from real history).
-- Log every run in `results.tsv` (`iter`, `variant`, `status [BASELINE/KEEP/DISCARD/CONFOUNDED]`, `target_score`, `guard_ood_score`, `cost_latency_delta`, `notes`). Repeat stochastic runs (`n >= 2`) when margins are close.
+- Log every run in `results.tsv` (`iter`, `variant`, `status [BASELINE/KEEP/DISCARD/CONFOUNDED]`, `target_score`, `guard_ood_score`, `cost_latency_delta`, `notes`). For stochastic outputs, run the unchanged Baseline 3 or more times first to measure the noise band (lowest-to-highest spread); count a gain only when it exceeds that band.
 - For skills/prompts used across agents, verify behavior across active model providers (Claude, Codex, Gemini) so a win on one model does not regress another.
 
 ### Stage 4: Decision-First Data Analysis & Visual Report
