@@ -1,7 +1,7 @@
 {
   "name": "wstack",
   "version": "0.3.0",
-  "description": "Three agent workflows: adaptive-build (risk-tiered build/review + UI checks), ai-researcher-experiment (backup-first sandboxed A/B lab), and multi-provider-research (cross-provider deep research).",
+  "description": "Four agent workflows: adaptive-build (risk-tiered build/review + UI checks), ai-researcher-experiment (backup-first sandboxed A/B lab), multi-provider-research (cross-provider deep research), and wbench (model quality, handoffs, and cost).",
   "author": {
     "name": "WinarG14",
     "url": "https://github.com/WinarG14"
@@ -17,13 +17,16 @@
     "ponytail",
     "ui-testing",
     "ab-testing",
-    "research"
+    "research",
+    "model-benchmark",
+    "spider-chart",
+    "cost-optimization"
   ],
   "skills": "./skills/",
   "interface": {
     "displayName": "wstack",
-    "shortDescription": "Adaptive build/review, A/B experiments, and multi-provider research",
-    "longDescription": "Includes adaptive-build (3-tier build/review with DOM and blind visual checks), ai-researcher-experiment (backup-first anti-overfit A/B lab with visual reports), and multi-provider-research (cross-provider deep research across Sol, Opus, and Neon/Hydrogen).",
+    "shortDescription": "Adaptive build/review, A/B experiments, research, and wbench model benchmarks",
+    "longDescription": "Includes adaptive-build (3-tier build/review with DOM and blind visual checks), ai-researcher-experiment (backup-first anti-overfit A/B lab with visual reports), multi-provider-research (cross-provider deep research across Sol, Opus, and Neon/Helium), and wbench (model benchmarks with pair deltas and cost comparisons).",
     "developerName": "WinarG14",
     "category": "Coding",
     "capabilities": [
@@ -34,7 +37,8 @@
       "/adaptive-build fix this bug",
       "/adaptive-build review this branch",
       "/ai-researcher-experiment test this skill change before promoting",
-      "/multi-provider-research compare these tools with primary sources"
+      "/multi-provider-research compare these tools with primary sources",
+      "/wbench compare a new model and effort level with my current mix"
     ]
   }
 }

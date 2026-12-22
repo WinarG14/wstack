@@ -9,7 +9,8 @@ Agent skills I use every day, cleaned up so anyone can use them. They work in Cl
 |---|---|---|
 | [`adaptive-build`](skills/adaptive-build/SKILL.md) | "/adaptive-build &lt;task&gt;" or "/adaptive-build review &lt;PR&gt;" (plugin: `/wstack:adaptive-build`) | Picks the right amount of rigor for each change, then runs **one tool per job** from tstack, pstack and ponytail. Adds a USD 0 layout check and a blind visual critic, so UI bugs get caught before you look. |
 | [`ai-researcher-experiment`](skills/ai-researcher-experiment/SKILL.md) | "/ai-researcher-experiment &lt;hypothesis&gt;" (plugin: `/wstack:ai-researcher-experiment`) | Runs backup-first, anti-overfit sandboxed A/B experiments (skills, prompts, code, models, or UX) with frozen scoring, clean/OOD regression guards, and visual comparison reports before any live promotion. |
-| [`multi-provider-research`](skills/multi-provider-research/SKILL.md) | "/multi-provider-research &lt;topic&gt;" (plugin: `/wstack:multi-provider-research`) | Orchestrates cross-provider deep research across GPT-6.3-Astra (primary-source & pricing auditor), Claude Opus 5.5 (strategic & reality-gap analyst), and Gemini 4 Neon / Hydrogen (Reddit & gap-fill verifier) in T3 Code. |
+| [`multi-provider-research`](skills/multi-provider-research/SKILL.md) | "/multi-provider-research &lt;topic&gt;" (plugin: `/wstack:multi-provider-research`) | Orchestrates cross-provider deep research across GPT-6.3-Astra (primary-source & pricing auditor), latest Claude Opus (strategic & reality-gap analyst), and Gemini 4 Neon (Reddit and gap verification) and Gemini Helium (wide sweeps) in T3 Code. |
+| [`wbench`](skills/wbench/SKILL.md) | "/wbench &lt;models and tasks&gt;" (plugin: `/wstack:wbench`) | Tests models alone and together on the same work. See where a second model helps, what each run costs, and which mix fits your budget. |
 
 ## `adaptive-build`: one conductor for tstack, pstack and ponytail
 
@@ -23,8 +24,8 @@ Good skill packs exist. The hard part is knowing **which one to run, and when to
    | Tier | When | Build | Review |
    |---|---|---|---|
    | 1 LEAN (~USD 0.5-3) | 1-4 files, one module, no boundary | `ponytail` smallest diff | `ponytail-review` + fresh 2-Model Fast Council (GPT-6.3-Astra High + Gemini 4 Neon High, max 2 rounds) |
-   | 2 TARGETED (cost not yet re-measured) | shared code, API/DB/auth, bug fix, async, 5-14 files | `/pstack:how` for real callers -> 5-bullet design lock -> `ponytail` (BE: GPT-6.3-Astra High; FE: Claude Opus 5.5 High) | `ponytail-review` trim -> **3-model council (GPT-6.3-Astra High + Gemini 4 Neon High + Claude Opus 5.5 High)** (max 2 rounds, cross-checking Layer 1/2) -> `/pstack:blast-radius` when risky |
-   | 3 FULL (cost not yet re-measured) | 15+ files, state machines, security/money/migration, or 2 failed fixes | + `/pstack:architect`, `/pstack:statechart` | + 4-model `/council` (Claude Opus 5.5 + Gemini 4 Neon + GPT-6.3-Astra + Claude Fable 5.2, all High, cap 3 rounds) + supplementary `/pstack:interrogate` proof for BE/security |
+   | 2 TARGETED (cost not yet re-measured) | shared code, API/DB/auth, bug fix, async, 5-14 files | `/pstack:how` for real callers -> 5-bullet design lock -> `ponytail` (BE: GPT-6.3-Astra High; FE: latest Claude Opus xHigh) | `ponytail-review` trim -> **3-model council (GPT-6.3-Astra High + Gemini 4 Neon High + latest Claude Opus xHigh)** (max 2 rounds, cross-checking Layer 1/2) -> `/pstack:blast-radius` when risky |
+   | 3 FULL (cost not yet re-measured) | 15+ files, state machines, security/money/migration, or 2 failed fixes | + `/pstack:architect`, `/pstack:statechart` | + 4-model `/council` (latest Claude Opus xHigh + Gemini 4 Neon + GPT-6.3-Astra + Claude Fable 5.2, all others High, cap 3 rounds) + supplementary `/pstack:interrogate` proof for BE/security |
 
    It escalates by itself when a Tier 1 change touches shared code or a contract. After two failed fixes in the same place it stops patching and tests the hidden assumption. Round 1 is the default full council (fix P0/P1, verify clean fixes directly, park P2/P3 polish); slow full end-to-end suites run once at stack top (max stack depth 2, max 2 retries on flakes), and any single check > 90s is flagged in the final report.
 3. **It looks at the screen (and handles real-time 3D/game repos cleanly).** Static review reads code, not pixels. When UI files change it runs:
@@ -79,8 +80,18 @@ For skill changes, prompt edits, model routing swaps, or refactors where guessin
 
 Instead of burning one model or spawning noisy search swarms, `multi-provider-research` routes each research angle to the provider with the strongest measured capability in T3 Code:
 
-- **Tier A (default for most research & benchmark decks):** Parallel **GPT-6.3-Astra (High)** (quantitative pricing, leaderboards, primary URLs) + **Claude Opus 5.5 (High)** (strategic framing, real-world adoption traps, primary-page `WebFetch`, excluding `reddit.com`), followed by a fast 3-to-5-minute **Gemini 4 Neon (High)** gap-fill and Reddit practitioner check.
-- **Tier B (15+ vendors / 8+ categories only):** Adds bounded **Gemini 4 Hydrogen** (`$deep-research`) with SEO-aggregator bans, track caps, and canonical URL resolution.
+- **Tier A (default for most research & benchmark decks):** Parallel **GPT-6.3-Astra (High)** (quantitative pricing, leaderboards, primary URLs) + **Claude Opus (latest, xHigh)** (strategic framing, real-world adoption traps, primary-page `WebFetch`, excluding `reddit.com`), followed by a fast 3-to-5-minute **Gemini 4 Neon (High)** gap-fill and Reddit practitioner check.
+- **Tier B (15+ vendors / 8+ categories only):** Adds bounded **Gemini Helium** (`antigravity`, `gemini-helium`, `thought_level: "high"`) with SEO-aggregator bans, track caps, and canonical URL resolution.
+
+## wbench: benchmark new models, pair deltas, and optimum mix
+
+Should you pay for higher effort, add a reviewer, or keep your current setup? Try `/wbench compare High and Max on bug fixes and reviews`.
+
+1. **Freeze the test.** Back up your settings and decide how much improvement counts. Check published results and prices for the exact models you can run.
+2. **Run the same work in fresh sessions.** Use a bug from your own repo, the bundled SpendPulse app, a frozen review, or the [writing task](skills/wbench/references/track4-pm-writing-prompt.md). A pair delta is the team's score minus the stronger solo score. A thin handoff can make it negative.
+3. **Choose a mix.** The offline dashboard shows quality on a ten-axis spider chart. Compare cost and time separately, inspect the evidence, and try different workloads. Missing token counts stay unknown. Your live settings stay put until you approve a change.
+
+See the [scoring guide and experiment template](skills/wbench/references/taxonomy-and-rubric.md). The SpendPulse scorer needs the full repo, Playwright, and Chromium. Automatic cost collection uses local T3 Code sessions.
 
 ## Credits: the stacks it harmonizes, and how
 
@@ -147,7 +158,7 @@ If one is missing, the skill still runs. The triage output adds a `Not installed
 
 ## Make it yours
 
-The model names in the councils (Gemini 4 Neon, GPT-6.3-Astra, Claude Opus 5.5, Claude Fable 5.2) and the USD ranges are mine. Change them to the models you have: put them in `~/.ai-skills/model-roles.json` (the skill and `adaptive_triage.py` read it if present; without it they use the built-in defaults). The 2026-12-13 tier councils (3-model on Tier 2, 4-model on Tier 3) are not yet benchmarked; the benchmark results above measured the 2-model pair and the earlier 3-model council. The risk patterns sit at the top of `adaptive_triage.py`, and the tier thresholds are in its `recommend()` function (search for `tier3_reasons`).
+The model names in the councils (Gemini 4 Neon, GPT-6.3-Astra, latest Claude Opus, Claude Fable 5.2) and the USD ranges are mine. Change them to the models you have: put them in `~/.ai-skills/model-roles.json` (the skill and `adaptive_triage.py` read it if present; without it they use the built-in defaults). The 2026-12-13 tier councils (3-model on Tier 2, 4-model on Tier 3) are not yet benchmarked; the benchmark results above measured the 2-model pair and the earlier 3-model council. The risk patterns sit at the top of `adaptive_triage.py`, and the tier thresholds are in its `recommend()` function (search for `tier3_reasons`).
 
 ## License
 

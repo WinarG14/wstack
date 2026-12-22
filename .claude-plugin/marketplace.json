@@ -9,9 +9,14 @@
   "plugins": [
     {
       "name": "wstack",
-      "description": "Three agent skills: adaptive-build (risk-tiered build/review + UI checks), ai-researcher-experiment (backup-first anti-overfit A/B experiments), and multi-provider-research (optimal cross-provider research).",
+      "description": "Four agent skills: adaptive-build (risk-tiered build/review + UI checks), ai-researcher-experiment (backup-first anti-overfit A/B experiments), multi-provider-research (optimal cross-provider research), and wbench (model quality, handoffs, and cost).",
       "source": "./",
-      "category": "development"
+      "category": "development",
+      "keywords": [
+        "model-benchmark",
+        "spider-chart",
+        "cost-optimization"
+      ]
     }
   ]
 }

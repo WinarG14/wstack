@@ -1,6 +1,6 @@
 {
   "name": "wstack",
-  "description": "Three agent workflows: adaptive-build (risk-tiered build/review + UI checks), ai-researcher-experiment (backup-first sandboxed A/B lab), and multi-provider-research (cross-provider deep research).",
+  "description": "Four agent workflows: adaptive-build (risk-tiered build/review + UI checks), ai-researcher-experiment (backup-first sandboxed A/B lab), multi-provider-research (cross-provider deep research), and wbench (model quality, handoffs, and cost).",
   "author": {
     "name": "WinarG14",
     "url": "https://github.com/WinarG14"
@@ -16,7 +16,10 @@
     "ponytail",
     "ui-testing",
     "ab-testing",
-    "research"
+    "research",
+    "model-benchmark",
+    "spider-chart",
+    "cost-optimization"
   ],
   "skills": "./skills/"
 }
