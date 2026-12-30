@@ -123,14 +123,11 @@ async function runAudit() {
           const text = msg.text();
           const loc = msg.location() || {};
           const src = loc.url || '';
-          if (!src.endsWith('/favicon.ico') && !text.includes('favicon.ico')) {
-            consoleErrors.push({ text, url: src, lineNumber: loc.lineNumber ?? 0, columnNumber: loc.columnNumber ?? 0 });
-          }
+          consoleErrors.push({ text, url: src, lineNumber: loc.lineNumber ?? 0, columnNumber: loc.columnNumber ?? 0 });
         }
       });
       page.on('pageerror', (err) => pageErrors.push(String(err)));
       page.on('response', (res) => {
-        if (res.url().endsWith('/favicon.ico')) return;
         const stepToken = requestStepMap.get(res.request()) ?? activeStepToken;
         observedResponses.push({ status: res.status(), url: res.url(), stepToken });
         if (res.status() >= 400) {
@@ -139,7 +136,6 @@ async function runAudit() {
       });
       page.on('requestfailed', (req) => {
         const url = req.url();
-        if (url.endsWith('/favicon.ico')) return;
         const errText = req.failure()?.errorText || 'request failed';
         if (errText === 'net::ERR_ABORTED') return;
         failedRequests.push({ status: 0, url, error: errText });

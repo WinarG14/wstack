@@ -12,6 +12,8 @@ Status per case:
   REGRESSION    anything else (the script exits 1)
 """
 import argparse
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 from collections import Counter
 import importlib.util
 import json
@@ -91,6 +93,101 @@ def check(module, test, home):
     return dict(**test, observed=observed, status=status, reasons=result["reasons"])
 
 
+def registry_contract(module, registry, mode, tier, target):
+    """Exercise the public recommendation, including rendered instructions."""
+    overrides = registry["modes"][mode].get("overrides", {})
+    role = f"review_t{tier}_council"
+    council = registry["roles"][role]
+    keys = overrides.get(role, council["models"])
+    cap = council["max_rounds"]
+    lenses, extras = [], []
+    args = argparse.Namespace(repo=target, mode=mode, summary="", files=[],
+                              no_git_diff=True, target="", base="", feature="", task_md="",
+                              docs_repo="__offline_missing__", kind="bug" if tier == 2 else "feature",
+                              failed_attempts=2 if tier == 3 else 0)
+    errors = StringIO()
+    with redirect_stderr(errors):
+        result = module.recommend(args)
+    review = result["review"]
+    options = [registry["models"][k]["options"] for k in keys]
+    efforts = [o.get("effort") or o.get("reasoningEffort") or o["thought_level"] for o in options]
+    actual = (result["tier"], result["mode"], review["engine"], review["max_rounds"],
+              [s["model"] for s in review["seats"]], [s["effort"] for s in review["seats"]],
+              [s["lens"] for s in review["seats"] if "lens" in s], review["extras"], errors.getvalue())
+    expected = (tier, mode, role, cap, keys, efforts, lenses, extras, "")
+    rendered = " ".join(result["run"])
+    labels = [registry["models"][key]["label"].replace(" (", " ").replace(")", "") for key in keys]
+    if actual != expected or not all(x in rendered for x in labels + extras + [f"{cap} rounds"]):
+        raise AssertionError((actual, expected, rendered))
+
+
+def registry_rows(module):
+    path = Path(module.ROLES_REGISTRY).expanduser()
+    if not path.is_file():
+        print("SKIP live registry contracts (registry absent)", file=sys.stderr)
+        return
+    registry = json.loads(path.read_text(encoding="utf-8"))
+    for mode in ("optimum", "maximum"):
+        if mode not in registry.get("modes", {}):
+            print(f"SKIP live registry contracts ({mode} absent)", file=sys.stderr)
+            continue
+        for tier in (1, 2, 3):
+            for target in ("other",):
+                name = f"registry_{target}_{mode}_t{tier}"
+                try:
+                    registry_contract(module, registry, mode, tier, target)
+                    yield dict(id=name, status="PASS")
+                except Exception as exc:
+                    yield dict(id=name, status="REGRESSION", error=repr(exc))
+
+
+def portable_contract(module, tier, kind, mode):
+    argv = [str(TARGET), "--no-git-diff", "--json", "--kind", kind, "--mode", mode,
+            "--failed-attempts", "2" if tier == 3 else "0"]
+    if kind == "review":
+        argv.extend(["--files", "src/shared/format.ts"])
+    output, errors = StringIO(), StringIO()
+    with patch.object(sys, "argv", argv), redirect_stdout(output), redirect_stderr(errors):
+        if module.main():
+            raise AssertionError(errors.getvalue())
+    data = json.loads(output.getvalue())
+    seats = data["review"]["seats"]
+    run, skip = " ".join(data["run"]), " ".join(data["skip"])
+    if data["tier"] != tier or len(seats) != (2 if tier == 1 else 3):
+        raise AssertionError((data["tier"], seats))
+    if len({s["model"] for s in seats}) != len(seats) or not all(
+            s["model"] and s["effort"] and s["label"] and s["label"] in run for s in seats):
+        raise AssertionError(seats)
+    if "references/tool-map.md 'If a skill is not installed'" not in run:
+        raise AssertionError(run)
+    if tier >= 2 and ("max 2 runs" not in skip or "max 2 retries" in skip):
+        raise AssertionError(skip)
+    if kind == "bug" and ("real payload/DOM check" not in run or "Layer 0" in run):
+        raise AssertionError(run)
+    warning = errors.getvalue()
+    if mode == "maximum":
+        if not all(term in warning for term in ("WARNING", "maximum", "model-roles.json", "optimum")):
+            raise AssertionError(warning)
+    elif warning:
+        raise AssertionError(warning)
+
+
+def portable_rows(module):
+    for tier, kind, mode in ((1, "feature", "optimum"), (2, "bug", "optimum"),
+                             (3, "feature", "optimum"), (2, "review", "maximum")):
+        name = f"no_registry_{mode}_t{tier}"
+        try:
+            portable_contract(module, tier, kind, mode)
+            yield dict(id=name, status="PASS")
+        except Exception as exc:
+            yield dict(id=name, status="REGRESSION", error=repr(exc))
+    with patch.object(Path, "is_file", return_value=True), \
+            patch.object(Path, "read_text", return_value='{"models": {}, "roles": {}}'), \
+            redirect_stderr(StringIO()):
+        rows = list(registry_rows(module))
+    yield dict(id="minimal_no_modes", status="REGRESSION" if rows else "PASS")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--json", action="store_true", help="print the full report as JSON")
@@ -99,7 +196,7 @@ def main():
     start = perf_counter()
     rows = []
     # Resolve optional role, skill and docs probes against an empty temporary home.
-    with TemporaryDirectory() as home, patch.dict(os.environ, HOME=home, GEMINI_HOME=""), \
+    with TemporaryDirectory() as home, patch.dict(os.environ, HOME=home, USERPROFILE=home, GEMINI_HOME=""), \
             patch.object(sys, "dont_write_bytecode", True):
         module = load()
         for test in CONTRACT + EDGES:
@@ -111,6 +208,8 @@ def main():
             if row["status"] == "REGRESSION":
                 print("REGRESSION", json.dumps(row, ensure_ascii=False))
 
+        rows.extend(portable_rows(module))
+    rows.extend(registry_rows(module))
     counts = Counter(row["status"] for row in rows)
     elapsed = perf_counter() - start
     if opts.json:

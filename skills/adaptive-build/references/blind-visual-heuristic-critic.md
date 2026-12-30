@@ -2,10 +2,7 @@
 
 ## Part 1: Layer 2 Blind Visual & Heuristic Critic Prompt (Context-Isolated)
 
-Spawn ONE fresh, read-only vision-capable reviewer (via `delegate_task` with `role: "review"` or a fresh read-only subagent) with **zero code, zero git diff, and zero builder history**. Pass ONLY:
-- 1-sentence description of what the app is for
-- Exact file paths to captured live PNGs (desktop, narrow/mobile, interactive states, empty state)
-- Exact file path to Layer 1 `audit-report.json`
+Start ONE fresh, read-only reviewer that can read images. Give it zero code, zero diff and zero builder history. `references/visual-gate.md` lists the inputs.
 
 Use this prompt:
 

@@ -123,17 +123,48 @@ ROLES_REGISTRY = "~/.ai-skills/model-roles.json"
 _DEFAULT_ROLE_LABELS: Dict = {
     "explore": "GPT-6.3-Astra High + Gemini 4 Neon High",
     "architect": "Gemini 4 Neon High",
-    "architect_t3": "Gemini 4 Neon High + Claude Fable 5.2 High",
+    "architect_t3": "Gemini 4 Neon High + Claude Opus 5.6 High",
     "be": "GPT-6.3-Astra High",
-    "fe": "Claude Opus 5.5 High",
-    "t1": "GPT-6.3-Astra High + Gemini 4 Neon High", "t1_n": 2, "t1_rounds": 2,
-    "t2": "GPT-6.3-Astra High + Gemini 4 Neon High + Claude Opus 5.5 High", "t2_n": 3, "t2_rounds": 2,
-    "t3": "Claude Opus 5.5 High + Gemini 4 Neon High + GPT-6.3-Astra High + Claude Fable 5.2 High", "t3_n": 4, "t3_rounds": 3,
+    "fe": "Claude Opus 5.6 High",
     "source": "built-in defaults",
 }
 
 
-def _load_role_labels() -> Dict:
+def _seat(reg, key):
+    model = reg["models"][key]
+    label = model["label"]
+    if not isinstance(label, str) or not label.strip():
+        raise ValueError("missing model label")
+    options = model.get("options", {})
+    effort = next((options[k] for k in ("reasoningEffort", "thought_level", "effort") if k in options), None)
+    if effort and not isinstance(effort, str):
+        raise ValueError("invalid effort")
+    name = re.sub(r" [(](?:x?high|persistent|medium|low)[)]$", "", label.strip(), flags=re.I) if effort else label
+    display = {"xhigh": "xHigh"}.get(effort, str(effort).capitalize())
+    return {"model": key, "effort": effort, "label": f"{name} {display}" if effort else name}
+
+
+def _default_councils():
+    models = {
+        "astra_high": "GPT-6.3-Astra",
+        "neon_high": "Gemini 4 Neon",
+        "opus_high": "Claude Opus 5.6",
+    }
+    defaults = {"models": {key: {"label": label, "options": {"effort": "high"}}
+                           for key, label in models.items()}}
+    order = list(models)
+    for field, keys, rounds in (("t1", order[:2], 2), ("t2", order, 2), ("t3", order[::-1], 3)):
+        seats = [_seat(defaults, key) for key in keys]
+        _DEFAULT_ROLE_LABELS[field] = " + ".join(seat["label"] for seat in seats)
+        _DEFAULT_ROLE_LABELS[field + "_n"] = len(seats)
+        _DEFAULT_ROLE_LABELS[field + "_rounds"] = rounds
+        _DEFAULT_ROLE_LABELS[field + "_seats"] = seats
+
+
+_default_councils()
+
+
+def _load_role_labels(mode="optimum") -> Dict:
     """Keep valid role edits when one label or round limit is broken."""
     path = Path(os.path.expanduser(ROLES_REGISTRY))
     out = dict(_DEFAULT_ROLE_LABELS)
@@ -142,6 +173,9 @@ def _load_role_labels() -> Dict:
         if not isinstance(reg, dict) or not all(isinstance(reg.get(k), dict) for k in ("roles", "models")):
             raise ValueError("expected models and roles objects")
     except FileNotFoundError:
+        if mode == "maximum":
+            print(f"WARNING: --mode maximum requires {path}. Using built-in optimum defaults.",
+                  file=sys.stderr)
         return out
     except (OSError, ValueError) as exc:
         print(f"WARNING: {path}: {exc}. Using built-in defaults.", file=sys.stderr)
@@ -150,26 +184,33 @@ def _load_role_labels() -> Dict:
     fields = {"be": "coder_default", "fe": "coder_fe_and_deliverables", "explore": "explore_rca",
               "architect": "architect_t1_t2", "architect_t3": "architect_t3",
               "t1": "review_t1_council", "t2": "review_t2_council", "t3": "review_t3_council"}
+    modes = reg.get("modes", {})
+    config = modes.get(mode, {}) if isinstance(modes, dict) else {}
+    overrides = config.get("overrides", {}) if isinstance(config, dict) else None
     invalid = []
+    if not isinstance(overrides, dict) or (mode == "maximum" and not config):
+        invalid.append(f"modes.{mode}.overrides")
+        overrides = {}
+    out["registry"] = reg
+    out["overrides"] = overrides
     for field, name in fields.items():
         role = reg["roles"].get(name)
         if not isinstance(role, dict):
             invalid.append(name)
             continue
-        keys = role.get("models")
+        keys = overrides.get(name, role.get("models"))
         try:
             if not isinstance(keys, list) or not keys or not all(isinstance(k, str) and k.strip() for k in keys):
                 raise ValueError
-            minimum = out.get(field + "_n", 2 if field in ("explore", "architect_t3") else 1)
-            if len(set(keys)) < minimum:
+            minimum = 3 if field in ("t2", "t3") else 2 if field in ("explore", "architect_t3", "t1") else 1
+            if len(set(keys)) != len(keys) or len(keys) < minimum:
                 raise ValueError
-            labels = [reg["models"][key]["label"] for key in keys]
-            if not all(isinstance(label, str) and label.strip() for label in labels):
-                raise ValueError
-            out[field] = " + ".join(label.strip().replace(" (", " ").replace(")", "") for label in labels)
+            seats = [_seat(reg, key) for key in keys]
+            out[field] = " + ".join(seat["label"] for seat in seats)
             if field + "_n" in out:
-                out[field + "_n"] = len(labels)
-        except (KeyError, TypeError, ValueError):
+                out[field + "_n"] = len(seats)
+                out[field + "_seats"] = seats
+        except (KeyError, TypeError, ValueError, AttributeError):
             invalid.append(name + ".models/label")
         if field + "_rounds" in out:
             rounds = role.get("max_rounds")
@@ -182,6 +223,12 @@ def _load_role_labels() -> Dict:
         print(f"WARNING: {path}: using built-in defaults for invalid {', '.join(invalid)}", file=sys.stderr)
         out["source"] += " + built-in defaults"
     return out
+
+
+def _council(roles, tier):
+    field = f"t{tier}"
+    return {"engine": f"review_{field}_council", "seats": [dict(seat) for seat in roles[field + "_seats"]],
+            "max_rounds": roles[field + "_rounds"], "extras": []}
 
 
 def run_git(repo: Path, args: List[str]) -> Tuple[int, str]:
@@ -890,12 +937,13 @@ def recommend(args: argparse.Namespace) -> Dict:
     )
 
     slow_suite_skip = (
-        "SKIP re-running slow full E2E/perf suites repeatedly during review (verify targeted checks once; max 2 retries on flakes)"
+        "SKIP re-running slow full E2E/perf suites repeatedly during review (verify targeted checks once; max 2 runs on flakes)"
         if is_review
-        else "SKIP repeating slow full E2E/perf suites on intermediate commits (fast checks per edit, full suite once at stack top; max 2 retries on flakes)"
+        else "SKIP repeating slow full E2E/perf suites on intermediate commits (fast checks per edit, full suite once at stack top; max 2 runs on flakes)"
     )
 
-    R = _load_role_labels()
+    mode = getattr(args, "mode", "optimum")
+    R = _load_role_labels(mode)
     if stack in ("Full-Stack (FE + BE)", "Game / Real-Time Simulation + Backend"):
         builder = f"BE -> {R['be']} + FE -> {R['fe']}"
     elif stack == "Deliverable / Visual Layout":
@@ -932,18 +980,18 @@ def recommend(args: argparse.Namespace) -> Dict:
             else f"fix P0/P1, verify clean fixes directly, re-invoke council only on redesign or unresolved P0/P1, HARD CAP {R['t3_rounds']} rounds"
         )
         run_tools.append(
-            f"Review: ponytail-review trim -> /pstack:blast-radius{interrogate_clause} -> Round-1 {R['t3_n']}-Model Council (fresh-context {R['t3']}; Claude seats on native claudeAgent effort:high, never Antigravity; {t3_policy})"
+            f"Review: ponytail-review trim -> /pstack:blast-radius{interrogate_clause} -> Round-1 {R['t3_n']}-Model Council (fresh-context {R['t3']}; Claude seats on native claudeAgent, never Antigravity; {t3_policy})"
         )
         skip_tools = [
             "SKIP /pstack:arena full-code duplicate builds unless explicitly requested",
-            f"NEVER route Claude (Opus or Fable) through Antigravity and NEVER exceed {R['t3_rounds']} council rounds",
+            f"NEVER route Claude through Antigravity and NEVER exceed {R['t3_rounds']} council rounds",
             slow_suite_skip,
         ]
     elif tier2_reasons:
         tier = 2
         tier_name = "Tier 2 (TARGETED RIGOR)"
         run_tools = [
-            f"Upfront: /pstack:how (parallel explore_rca: {R['explore']}) + Layer 0 real payload/DOM check -> 5-bullet Design Lock ({R['architect']})",
+            f"Upfront: /pstack:how (parallel explore_rca: {R['explore']}) + real payload/DOM check -> 5-bullet Design Lock ({R['architect']})",
             f"Build: {builder} + ponytail discipline + real-payload tests (happy + 404/empty + error)",
         ]
         if is_realtime_game:
@@ -958,10 +1006,10 @@ def recommend(args: argparse.Namespace) -> Dict:
             else f"fix P0/P1, coordinator verifies clean fixes; Round 2 council only on redesign or disputed P0/P1, max {R['t2_rounds']} rounds"
         )
         run_tools.append(
-            f"Review: ponytail-review trim -> Round-1 {R['t2_n']}-Model Council (fresh-context {R['t2']}, all High effort; Claude seat on native claudeAgent, never Antigravity; {t2_policy}) [+ /pstack:blast-radius if risky BE]"
+            f"Review: ponytail-review trim -> Round-1 {R['t2_n']}-Model Council (fresh-context {R['t2']}; Claude seat on native claudeAgent, never Antigravity; {t2_policy}) [+ /pstack:blast-radius if risky BE]"
         )
         skip_tools = [
-            f"SKIP the {R['t3_n']}-Model Tier 3 council (extra Fable seat) unless the tier escalates",
+            f"SKIP the {R['t3_n']}-Model Tier 3 council unless the tier escalates",
             "SKIP /pstack:arena, /pstack:statechart (unless complex races), and 60-turn static interrogate",
             slow_suite_skip,
         ]
@@ -997,10 +1045,11 @@ def recommend(args: argparse.Namespace) -> Dict:
             if not s.startswith(("Upfront:", "Build:"))
         ]
 
+    review = _council(R, tier)
     missing, skill_notes = inspect_skills()
     if missing:
         run_tools.append(
-            "Not installed: " + ", ".join(missing) + " -> use the matching row in SKILL.md 'If a skill is not installed'"
+            "Not installed: " + ", ".join(missing) + " -> use the matching row in references/tool-map.md 'If a skill is not installed'"
         )
     for note in skill_notes:
         run_tools.append(f"Skill note: {note}")
@@ -1035,11 +1084,14 @@ def recommend(args: argparse.Namespace) -> Dict:
         "skill_notes": skill_notes,
         "skip": skip_tools,
         "role_source": R["source"],
+        "mode": mode,
+        "review": review,
     }
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Project-agnostic 3-Tier Change Impact Analysis router")
+    parser.add_argument("--mode", choices=("optimum", "maximum"), default="optimum")
     parser.add_argument("--repo", help="Path to git repository")
     parser.add_argument("--base", default="", help="Base git ref (default: auto main/master)")
     parser.add_argument("--kind", choices=["feature", "bug", "hotfix", "refactor", "review"], default="feature")
@@ -1073,6 +1125,7 @@ def main() -> int:
     print("\nSKIP (TOKEN GUARD):")
     for s in res["skip"]:
         print(f"  - {s}")
+    print(f"REVIEW ENGINE: {res['review']['engine']} ({res['mode']})")
     print(f"\nMODEL ROLES FROM: {res['role_source']}")
     return 0
 

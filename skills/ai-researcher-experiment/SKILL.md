@@ -45,7 +45,7 @@ Create a dated isolated workspace (e.g., `scratch/exp_<YYYY-MM-DD>_<slug>/` or a
 - Freeze the test suite and scorer in `eval/` before running any variant.
 - Test **two mandatory buckets**:
   1. **Target track:** Realistic or synthetic cases exercising the desired gain.
-  2. **Guard & Unseen OOD track:** Clean regression cases, negative/false-positive traps, and unseen OOD scenarios (authored independently or held out from real history).
+  2. **Guard & Unseen OOD track:** Clean regression cases, negative/false-positive traps, and unseen OOD scenarios (authored independently or held out from real history). Freeze the winning candidate before opening a sealed holdout split, and never retune on an exposed holdout.
 - Log every run in `results.tsv` (`iter`, `variant`, `status [BASELINE/KEEP/DISCARD/CONFOUNDED]`, `target_score`, `guard_ood_score`, `cost_latency_delta`, `notes`). For stochastic outputs, run the unchanged Baseline 3 or more times first to measure the noise band (lowest-to-highest spread); count a gain only when it exceeds that band.
 - For skills/prompts used across agents, verify behavior across active model providers (Claude, Codex, Gemini) so a win on one model does not regress another.
 

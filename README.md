@@ -24,17 +24,29 @@ Good skill packs exist. The hard part is knowing **which one to run, and when to
    | Tier | When | Build | Review |
    |---|---|---|---|
    | 1 LEAN (~USD 0.5-3) | 1-4 files, one module, no boundary | `ponytail` smallest diff | `ponytail-review` + fresh 2-Model Fast Council (GPT-6.3-Astra High + Gemini 4 Neon High, max 2 rounds) |
-   | 2 TARGETED (cost not yet re-measured) | shared code, API/DB/auth, bug fix, async, 5-14 files | `/pstack:how` for real callers -> 5-bullet design lock -> `ponytail` (BE: GPT-6.3-Astra High; FE: latest Claude Opus xHigh) | `ponytail-review` trim -> **3-model council (GPT-6.3-Astra High + Gemini 4 Neon High + latest Claude Opus xHigh)** (max 2 rounds, cross-checking Layer 1/2) -> `/pstack:blast-radius` when risky |
-   | 3 FULL (cost not yet re-measured) | 15+ files, state machines, security/money/migration, or 2 failed fixes | + `/pstack:architect`, `/pstack:statechart` | + 4-model `/council` (latest Claude Opus xHigh + Gemini 4 Neon + GPT-6.3-Astra + Claude Fable 5.2, all others High, cap 3 rounds) + supplementary `/pstack:interrogate` proof for BE/security |
+   | 2 TARGETED (cost not yet re-measured) | shared code, API/DB/auth, bug fix, async, 5-14 files | `/pstack:how` for real callers -> 5-bullet design lock -> `ponytail` (BE: GPT-6.3-Astra High; FE: latest Claude Opus High) | `ponytail-review` trim -> **3-model council (GPT-6.3-Astra High + Gemini 4 Neon High + latest Claude Opus High)** (max 2 rounds, cross-checking Layer 1/2) -> `/pstack:blast-radius` when risky |
+   | 3 FULL (cost not yet re-measured) | 15+ files, state machines, security/money/migration, or 2 failed fixes | + `/pstack:architect`, `/pstack:statechart` | + 3-model tier council (latest Claude Opus High + Gemini 4 Neon High + GPT-6.3-Astra High, cap 3 rounds) + supplementary `/pstack:interrogate` proof for BE/security |
 
-   It escalates by itself when a Tier 1 change touches shared code or a contract. After two failed fixes in the same place it stops patching and tests the hidden assumption. Round 1 is the default full council (fix P0/P1, verify clean fixes directly, park P2/P3 polish); slow full end-to-end suites run once at stack top (max stack depth 2, max 2 retries on flakes), and any single check > 90s is flagged in the final report.
+   It escalates by itself when a Tier 1 change touches shared code or a contract. After two failed fixes in the same place it stops patching and tests the hidden assumption. Round 1 is the default full council (fix P0/P1, verify clean fixes directly, park P2/P3 polish); slow full end-to-end suites run once at stack top (max stack depth 2, stop after 2 runs for flaky checks), and any single check > 90s is flagged in the final report.
 3. **It looks at the screen (and handles real-time 3D/game repos cleanly).** Static review reads code, not pixels. When UI files change it runs:
    - **Layer 1, USD 0:** `scripts/browser_audit.mjs` + `scripts/ui_geometry_audit.js` in headless Playwright at desktop and mobile widths. They fail on clipped text, dead gaps, horizontal overflow, controls off screen, overlapping buttons, console errors, failed requests, broken images, unlabeled controls, and raw IDs, ISO dates or `ENUM_KEYS` in the UI.
    - **Layer 2, about USD 0.04-0.20:** a fresh vision model sees only screenshots and the Layer 1 JSON, no code. It checks Nielsen's 10 heuristics and splits findings into **Bucket A** (fix now: no delete confirm, double submit, swallowed errors, dead-end empty states) and **Bucket B** (ranked ideas you approve one by one, so no scope creep).
    - **Layer 3 (Tier 3):** a short exploratory pass: fast tab switching, double clicks, long strings, reload, `Escape`.
    - **Real-Time / Game Reference (`references/realtime-and-game-verification.md`):** Auto-loaded when `adaptive_triage.py` detects Three.js, WebGL, WebGPU, Phaser, Babylon, Pixi, Godot, Unity, Bevy, or Pygame. Separates no-render simulation checks (`?norender` / `stepSim`) from one-time pre-merge GPU/perf smoke, skips DOM geometry audits on pure `<canvas>` changes, and designs multiplayer races upfront.
 
-### Research result
+4. **Check merges before opening a pull request or merging.** Load the [phase files in `references/`](skills/adaptive-build/references/) as needed. If the branch contains merges, run the [merge checker](skills/adaptive-build/scripts/git_merge_loss_check.py) from the plugin root with Python 3.9+ and Git.
+
+   ```bash
+   python3 skills/adaptive-build/scripts/git_merge_loss_check.py --repo /path/to/repo --base origin/main
+   ```
+
+   Only first-parent merges can trigger a `STOP`. Nested merges appear as `READ` with up to five hashes. To check one directly, set `--head` to its hash and `--base` to its first parent. Squash merges have a single parent, so review their diffs separately.
+
+   The source scan covers TypeScript, JavaScript, Python, Go, Rust, Java, Kotlin, Ruby, PHP, C#, Swift, C, C++, SQL, Vue, Svelte, HTML, CSS, SCSS, Less, shell scripts, GLSL, WGSL, GDScript, Protocol Buffers and GraphQL. Forbidden path rules also apply to other file types and skipped directories.
+
+   The checker reads committed source files and checks whether later commits repaired a loss. Fix each `STOP`. For each advisory `READ`, record `kept`, `restored` or `intended`. Use `--paths` to narrow the scan, `--ignore-generated` for generated prefixes, or `--forbid-path-glob 'scratch/*'` to block added scratch files. Tests are allowed by default. Use `--allow-merge <hash>` only after confirming every loss in that merge was intentional. Use `--json` for automation. Exit codes are 0 for clean or advisory, 1 for blocked, and 2 for invalid input.
+
+### Historical benchmark (November 2026)
 
 We ran one fault-seeded benchmark: a small expense app with 12 planted defects (4 logic/API, 4 layout, 4 unstated UX). Full write-up, per-seat token table and limits: [`research/adaptive-build-benchmark/`](research/adaptive-build-benchmark/README.md).
 
@@ -51,7 +63,7 @@ The short version: the same cost as no skill, all 12 fixed, and about 4x cheaper
 
 Caveats: one run per arm on one synthetic app. 5 of the 12 checks use the skill's own geometry script. The `/adaptive-build` cost leaves out its parent session, and that run skipped `ponytail-review` and `/pstack:how`. Read the [limits](research/adaptive-build-benchmark/README.md#limits-read-before-you-quote-the-numbers) before you quote it.
 
-### Follow-up 2x2 study (27-28 Nov 2026): does Tier 2 need Opus when a council model wrote the code?
+### Historical follow-up 2x2 study (27-28 Nov 2026): does Tier 2 need Opus when a council model wrote the code?
 
 We ran a paired 2x2 extension testing **same-family self-review bias vs author-swap with Claude Opus 5.5 (High)** across both implementor families (**Gemini 4 Neon High** and **GPT-6.2-Sol High**) on fresh SpendPulse feature builds (Bulk Approve, Inline Reject with required reason, and filtered formula-safe CSV export). Full matrices and token tables: [`author-swap-results.md`](research/adaptive-build-benchmark/author-swap-results.md).
 
@@ -80,7 +92,7 @@ For skill changes, prompt edits, model routing swaps, or refactors where guessin
 
 Instead of burning one model or spawning noisy search swarms, `multi-provider-research` routes each research angle to the provider with the strongest measured capability in T3 Code:
 
-- **Tier A (default for most research & benchmark decks):** Parallel **GPT-6.3-Astra (High)** (quantitative pricing, leaderboards, primary URLs) + **Claude Opus (latest, xHigh)** (strategic framing, real-world adoption traps, primary-page `WebFetch`, excluding `reddit.com`), followed by a fast 3-to-5-minute **Gemini 4 Neon (High)** gap-fill and Reddit practitioner check.
+- **Tier A (default for most research & benchmark decks):** Parallel **GPT-6.3-Astra (High)** (quantitative pricing, leaderboards, primary URLs) + **Claude Opus (latest, High)** (strategic framing, real-world adoption traps, primary-page `WebFetch`, excluding `reddit.com`), followed by a fast 3-to-5-minute **Gemini 4 Neon (High)** gap-fill and Reddit practitioner check.
 - **Tier B (15+ vendors / 8+ categories only):** Adds bounded **Gemini Helium** (`antigravity`, `gemini-helium`, `thought_level: "high"`) with SEO-aggregator bans, track caps, and canonical URL resolution.
 
 ## wbench: benchmark new models, pair deltas, and optimum mix
@@ -100,8 +112,8 @@ See the [scoring guide and experiment template](skills/wbench/references/taxonom
 | Stack | By | What `adaptive-build` uses it for |
 |---|---|---|
 | [ponytail](https://github.com/DietrichGebert/ponytail) | Dietrich Gebert | `ponytail` writes the smallest complete diff on **every** tier. `ponytail-review` trims the diff before the council on every tier. |
-| [tstack](https://github.com/t3dotgg/tstack) | Theo Browne ([t3dotgg](https://github.com/t3dotgg)) | `sol-loop` is for standalone review requests. `council` is the cross-provider review: 2 models on Tier 1 (max 2 rounds), 3 on Tier 2 (max 2 rounds), 4 on Tier 3 (max 3 rounds). The repo layout of wstack copies tstack. |
-| [pstack](https://github.com/cursor/plugins/tree/main/pstack) | Lauren Tan ([poteto](https://github.com/poteto)), Cursor | Tier 2: `how` (real callers and data owner), `why` (legacy code), `reframe` + `sharpen` (fuzzy briefs), `blast-radius` (prove the one safety fact by running code). Tier 3: `architect` (2 competing sketches), `statechart` (async and race logic), `interrogate` (repro-only review), `figure-it-out` (long unattended runs). Any tier: `benchmark-checklist` for numbers, `correct` when a bug class repeats. `arena` is skipped unless you ask. |
+| [tstack](https://github.com/t3dotgg/tstack) | Theo Browne ([t3dotgg](https://github.com/t3dotgg)) | `sol-loop` is for standalone review requests. The tier council runs a cross-provider review with 2 models on Tier 1 (max 2 rounds), 3 on Tier 2 (max 2 rounds), 3 on Tier 3 (max 3 rounds). The repo layout of wstack copies tstack. |
+| [pstack](https://github.com/cursor/plugins/tree/main/pstack) | Lauren Tan ([poteto](https://github.com/poteto)), Cursor | Tier 2: `how` (real callers and data owner), `why` (legacy code), `reframe` + `sharpen` (fuzzy briefs), `blast-radius` (prove the one safety fact by running code). Tier 3: `architect` (2 competing sketches), `statechart` (async and race logic), `interrogate` (repro-only review), `figure-it-out` (long unattended runs). Any tier: `benchmark-checklist` for numbers, `correct` when a bug class repeats, `create-verification-skill` to automate user flows and `maintain-verification-skill` to update them after a redesign. `arena` is skipped unless you ask. |
 | [taste-skill](https://github.com/leonxlnx/taste-skill) | Leon Lin ([Leonxlnx](https://github.com/Leonxlnx)) | Optional `design-taste-frontend` for visual craft on marketing and brand pages. |
 | [T3 Code](https://github.com/pingdotgg/t3code) | [Ping.gg](https://github.com/pingdotgg) | `delegate_task` runs the council seats on other providers' models. |
 
@@ -109,8 +121,8 @@ How the pieces fit on one change:
 
 1. **Triage (bundled, USD 0):** `adaptive_triage.py` reads the diff and picks Tier 1, 2 or 3.
 2. **Build:** `ponytail` always. On Tier 2 and 3, pstack runs first (`how`, then `architect` / `statechart` on Tier 3).
-3. **Review:** `ponytail-review` trims, then `council` (all tiers), then `blast-radius` or `interrogate` when the risk is in back-end or shared code.
-4. **Look at the screen (bundled):** Layer 1 layout check and the Layer 2 blind visual critic, when UI files change.
+3. **Look at the screen (bundled):** When UI files change, run the Layer 1 layout check and the Layer 2 blind visual critic. Give their findings to each reviewer.
+4. **Review:** Run `ponytail-review`, then `blast-radius` or `interrogate` where the tier requires it. Finish with the tier council.
 5. **Stop rules:** hard round caps, and after 2 failed fixes it stops and tests the hidden assumption.
 
 The UX critic rubric uses [Nielsen's 10 usability heuristics](https://www.nngroup.com/articles/ten-usability-heuristics/). The cheap-first routing follows the cascade idea in [FrugalGPT](https://arxiv.org/abs/2305.05176) and [RouteLLM](https://arxiv.org/abs/2406.18665).
@@ -150,15 +162,32 @@ cp -R wstack/skills/* ~/.gemini/config/skills/   # Antigravity
 
 - [ponytail](https://github.com/DietrichGebert/ponytail): `ponytail`, `ponytail-review`
 - [tstack](https://github.com/t3dotgg/tstack): `council`, `sol-loop`
-- [pstack](https://github.com/cursor/plugins/tree/main/pstack): `how`, `why`, `architect`, `statechart`, `blast-radius`, `interrogate`, `reframe`, `sharpen`, `figure-it-out`, `correct`, `benchmark-checklist`
+- [pstack](https://github.com/cursor/plugins/tree/main/pstack): `how`, `why`, `architect`, `statechart`, `blast-radius`, `interrogate`, `reframe`, `sharpen`, `figure-it-out`, `correct`, `benchmark-checklist`, `create-verification-skill`, `maintain-verification-skill`
 - Optional, for visual craft: [taste-skill](https://github.com/leonxlnx/taste-skill) (`design-taste-frontend`) or any UI review skill
 - For the councils: a harness that can run models from other providers. [T3 Code](https://github.com/pingdotgg/t3code) does this with `delegate_task`.
 
-If one is missing, the skill still runs. The triage output adds a `Not installed:` line under `RUN:`, and `SKILL.md` has a fallback row for each skill (for example: no `sol-loop` means one fresh reviewer from another model family, 2 rounds at most). The agent must say in its report which fallbacks it used. The full tier flow works best with all three packs installed.
+If one is missing, the skill still runs. The triage output adds a `Not installed:` line under `RUN:`, and [`references/tool-map.md`](skills/adaptive-build/references/tool-map.md) has a fallback row for each skill (for example: no `sol-loop` means one fresh reviewer from another model family, 2 rounds at most). The agent must say in its report which fallbacks it used. The full tier flow works best with all three packs installed.
 
 ## Make it yours
 
-The model names in the councils (Gemini 4 Neon, GPT-6.3-Astra, latest Claude Opus, Claude Fable 5.2) and the USD ranges are mine. Change them to the models you have: put them in `~/.ai-skills/model-roles.json` (the skill and `adaptive_triage.py` read it if present; without it they use the built-in defaults). The 2026-12-13 tier councils (3-model on Tier 2, 4-model on Tier 3) are not yet benchmarked; the benchmark results above measured the 2-model pair and the earlier 3-model council. The risk patterns sit at the top of `adaptive_triage.py`, and the tier thresholds are in its `recommend()` function (search for `tier3_reasons`).
+The model names in the councils (Gemini 4 Neon, GPT-6.3-Astra, latest Claude Opus) and the USD ranges are mine. Change them to the models you have: put them in `~/.ai-skills/model-roles.json` (the skill and `adaptive_triage.py` read it if present; without it they use the built-in defaults). The historical results above measured the 2-model pair and an earlier 3-model council. They do not measure the current 3-model councils for Tiers 2 and 3. The risk patterns sit at the top of `adaptive_triage.py`, and the tier thresholds are in its `recommend()` function (search for `tier3_reasons`).
+
+This partial `model-roles.json` example sets the Tier 1 panel. Replace the placeholders with values from your catalog. Omitted roles use built-in defaults and produce a warning.
+
+```json
+{
+  "models": {
+    "first": {"label": "First", "providerInstanceId": "provider-a", "model": "model-a", "options": {"effort": "high"}},
+    "second": {"label": "Second", "providerInstanceId": "provider-b", "model": "model-b", "options": {"effort": "high"}}
+  },
+  "roles": {
+    "review_t1_council": {
+      "models": ["first", "second"],
+      "max_rounds": 2
+    }
+  }
+}
+```
 
 ## License
 
